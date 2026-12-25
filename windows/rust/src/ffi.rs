@@ -227,6 +227,8 @@ extern "system" {
     pub fn GetExitCodeProcess(hProcess: HANDLE, lpExitCode: *mut DWORD) -> BOOL;
     pub fn Sleep(dwMilliseconds: DWORD);
     pub fn GetCurrentThreadId() -> DWORD;
+    pub fn GlobalLock(hMem: HANDLE) -> *mut c_void;
+    pub fn GlobalUnlock(hMem: HANDLE) -> BOOL;
 }
 
 #[link(name = "user32")]
@@ -299,6 +301,9 @@ extern "system" {
     pub fn SetCapture(hWnd: HWND) -> HWND;
     pub fn AdjustWindowRectEx(lpRect: *mut RECT, dwStyle: DWORD, bMenu: BOOL, dwExStyle: DWORD) -> BOOL;
     pub fn MessageBoxW(hWnd: HWND, lpText: *const u16, lpCaption: *const u16, uType: UINT) -> i32;
+    pub fn OpenClipboard(hWndNewOwner: HWND) -> BOOL;
+    pub fn CloseClipboard() -> BOOL;
+    pub fn GetClipboardData(uFormat: UINT) -> HANDLE;
 }
 
 #[link(name = "gdi32")]
@@ -342,6 +347,59 @@ extern "system" {
 extern "system" {
     pub fn DwmSetWindowAttribute(hwnd: HWND, dwAttribute: u32, pvAttribute: *const c_void, cbAttribute: u32) -> i32;
     pub fn DwmGetWindowAttribute(hwnd: HWND, dwAttribute: u32, pvAttribute: *mut c_void, cbAttribute: u32) -> i32;
+    pub fn DwmGetColorizationColor(pcrColorization: *mut DWORD, pfOpaqueBlend: *mut BOOL) -> i32;
+}
+
+#[derive(Copy, Clone)]
+pub struct AccentPalette {
+    pub base: COLORREF,
+    pub hover: COLORREF,
+    pub press: COLORREF,
+    pub border: COLORREF,
+    pub text: COLORREF,
+    pub soft_bg: COLORREF,
+    pub fg: COLORREF,
+    pub pin_on: COLORREF,
+}
+
+fn mix_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> COLORREF {
+    let ch = |x: u8, y: u8| -> u8 {
+        ((x as f32) + ((y as f32) - (x as f32)) * t).round().clamp(0.0, 255.0) as u8
+    };
+    rgb(ch(a.0, b.0), ch(a.1, b.1), ch(a.2, b.2))
+}
+
+fn unpack_colorref(c: COLORREF) -> (u8, u8, u8) {
+    ((c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8)
+}
+
+pub fn get_system_accent_palette(card_bg: COLORREF) -> AccentPalette {
+    let mut argb: DWORD = 0;
+    let mut opaque: BOOL = 0;
+    let raw = unsafe {
+        if DwmGetColorizationColor(&mut argb, &mut opaque) == 0 {
+            let r = ((argb >> 16) & 0xFF) as u8;
+            let g = ((argb >> 8) & 0xFF) as u8;
+            let b = (argb & 0xFF) as u8;
+            (r, g, b)
+        } else {
+            (46u8, 108u8, 224u8)
+        }
+    };
+    let base_ref = mix_rgb(raw, (20, 20, 24), 0.10);
+    let base = unpack_colorref(base_ref);
+    let card = unpack_colorref(card_bg);
+    let lum = 0.299 * (base.0 as f32) / 255.0 + 0.587 * (base.1 as f32) / 255.0 + 0.114 * (base.2 as f32) / 255.0;
+    AccentPalette {
+        base: base_ref,
+        hover: mix_rgb(base, (255, 255, 255), 0.14),
+        press: mix_rgb(base, (0, 0, 0), 0.18),
+        border: mix_rgb(base, (255, 255, 255), 0.24),
+        text: mix_rgb(base, (255, 255, 255), 0.42),
+        soft_bg: mix_rgb(card, base, 0.26),
+        fg: if lum > 0.65 { rgb(18, 18, 22) } else { rgb(255, 255, 255) },
+        pin_on: mix_rgb(raw, (255, 255, 255), 0.15),
+    }
 }
 
 pub const SRCCOPY: DWORD = 0x00CC_0020;

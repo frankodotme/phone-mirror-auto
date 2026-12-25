@@ -1,6 +1,6 @@
-use crate::adb::{adb_keyevent, adb_toggle_rotate, find_active_video_scrcpy, find_window_for_pid, is_pid_alive, terminate_pid};
+use crate::adb::{adb_keyevent, adb_send_clipboard_text, adb_toggle_rotate, find_active_video_scrcpy, find_window_for_pid, is_pid_alive, terminate_pid};
 use crate::ffi::{
-    draw_rounded_box, draw_text_line, get_dpi_scale, is_left_mouse_down, make_font, pt_in_rect,
+    draw_rounded_box, draw_text_line, get_dpi_scale, get_system_accent_palette, is_left_mouse_down, make_font, pt_in_rect,
     rgb, send_alt_key, set_topmost_instant, set_window_dark_round, wide, BeginPaint, BitBlt,
     CloseHandle, CreateCompatibleBitmap, CreateCompatibleDC, CreateMutexW, CreatePen,
     CreateSolidBrush, CreateWindowExW, DefWindowProcW, DeleteDC, DeleteObject, DestroyWindow,
@@ -32,18 +32,12 @@ const BTN_HOVER: COLORREF = rgb(53, 53, 60);
 const BTN_PRESS: COLORREF = rgb(35, 35, 40);
 const BTN_BORDER: COLORREF = rgb(56, 56, 64);
 
-const ACC_BG: COLORREF = rgb(38, 76, 140);
-const ACC_HOVER: COLORREF = rgb(48, 92, 168);
-const ACC_PRESS: COLORREF = rgb(31, 63, 118);
-const ACC_BORDER: COLORREF = rgb(52, 98, 173);
-
 const DNG_BG: COLORREF = rgb(30, 30, 32);
 const DNG_HOVER: COLORREF = rgb(52, 36, 39);
 const DNG_PRESS: COLORREF = rgb(40, 28, 30);
 const DNG_BORDER: COLORREF = rgb(59, 43, 46);
 const DNG_TEXT: COLORREF = rgb(212, 136, 142);
 
-const PIN_ON: COLORREF = rgb(76, 139, 245);
 const PIN_OFF: COLORREF = rgb(104, 104, 117);
 
 const TIMER_TRACK: usize = 1;
@@ -73,6 +67,7 @@ enum BtnId {
     Home,
     Recents,
     Notif,
+    PasteText,
     Power,
     SwitchMode,
     Disconnect,
@@ -175,6 +170,7 @@ fn build_layout(scale: f32) -> (i32, i32, RECT, [i32; 2], i32, Vec<Btn>) {
     y += btn_h + gap;
 
     add_full(&mut btns, BtnId::Notif, "Notifications", BtnKind::Normal, y); y += btn_h + gap;
+    add_full(&mut btns, BtnId::PasteText, "Paste text", BtnKind::Normal, y); y += btn_h + gap;
     add_full(&mut btns, BtnId::Power, "Power / Lock", BtnKind::Normal, y); y += btn_h + sc(scale, 8);
 
     let div2 = y;
@@ -340,6 +336,7 @@ fn handle_click(st: &mut CtrlState, id: BtnId) {
         BtnId::Home => adb_keyevent(&st.serial, 3),
         BtnId::Recents => adb_keyevent(&st.serial, 187),
         BtnId::Notif => { let h = ensure_target_hwnd(st); send_alt_key(h, 0x4E, false); }
+        BtnId::PasteText => adb_send_clipboard_text(&st.serial),
         BtnId::Power => adb_keyevent(&st.serial, 26),
         BtnId::SwitchMode => {
             let h = ensure_target_hwnd(st);
@@ -370,7 +367,115 @@ fn handle_click(st: &mut CtrlState, id: BtnId) {
     }
 }
 
+fn draw_speaker_icon(hdc: crate::ffi::HDC, cx: i32, cy: i32, s: f32, color: COLORREF) {
+    unsafe {
+        let br = CreateSolidBrush(color);
+        let pen = CreatePen(PS_SOLID, (1.0 * s).round().max(1.0) as i32, color);
+        let old_p = SelectObject(hdc, pen as HGDIOBJ);
+        let old_b = SelectObject(hdc, br as HGDIOBJ);
+        // Speaker body box
+        let bx1 = cx - sc(s, 5);
+        let bx2 = cx - sc(s, 2);
+        let by1 = cy - sc(s, 2);
+        let by2 = cy + sc(s, 2);
+        crate::ffi::Rectangle(hdc, bx1, by1, bx2, by2);
+        // Speaker cone (simple filled lines for crisp small-size rendering)
+        for dx in 0..=sc(s, 3) {
+            let expand = dx;
+            let x = bx2 + dx;
+            crate::ffi::MoveToEx(hdc, x, by1 - expand, std::ptr::null_mut());
+            crate::ffi::LineTo(hdc, x, by2 + expand + 1);
+        }
+        SelectObject(hdc, old_b);
+        SelectObject(hdc, old_p);
+        DeleteObject(pen as HGDIOBJ);
+        DeleteObject(br as HGDIOBJ);
+    }
+}
+
+fn draw_ctrl_icon(hdc: crate::ffi::HDC, id: BtnId, r: RECT, s: f32, color: COLORREF, filled: bool) {
+    let cx = (r.left + r.right) / 2;
+    let cy = (r.top + r.bottom) / 2;
+    let pw = (1.4 * s).round().max(1.0) as i32;
+    unsafe {
+        let pen = CreatePen(PS_SOLID, pw, color);
+        let old_p = SelectObject(hdc, pen as HGDIOBJ);
+        let old_b = SelectObject(hdc, crate::ffi::GetStockObject(crate::ffi::NULL_BRUSH));
+        match id {
+            BtnId::Pin => {
+                let rad = sc(s, 3);
+                if filled {
+                    let br = CreateSolidBrush(color);
+                    let prev_b = SelectObject(hdc, br as HGDIOBJ);
+                    crate::ffi::Ellipse(hdc, cx - rad, cy - sc(s, 5), cx + rad + 1, cy - sc(s, 5) + rad * 2 + 1);
+                    SelectObject(hdc, prev_b);
+                    DeleteObject(br as HGDIOBJ);
+                } else {
+                    crate::ffi::Ellipse(hdc, cx - rad, cy - sc(s, 5), cx + rad + 1, cy - sc(s, 5) + rad * 2 + 1);
+                }
+                crate::ffi::MoveToEx(hdc, cx, cy + sc(s, 2), std::ptr::null_mut());
+                crate::ffi::LineTo(hdc, cx, cy + sc(s, 6));
+            }
+            BtnId::Hide => {
+                let d = sc(s, 4);
+                crate::ffi::MoveToEx(hdc, cx - d, cy - d, std::ptr::null_mut());
+                crate::ffi::LineTo(hdc, cx + d + 1, cy + d + 1);
+                crate::ffi::MoveToEx(hdc, cx + d, cy - d, std::ptr::null_mut());
+                crate::ffi::LineTo(hdc, cx - d - 1, cy + d + 1);
+            }
+            BtnId::VolDown => {
+                draw_speaker_icon(hdc, cx - sc(s, 1), cy, s, color);
+                crate::ffi::MoveToEx(hdc, cx + sc(s, 3), cy, std::ptr::null_mut());
+                crate::ffi::LineTo(hdc, cx + sc(s, 7), cy);
+            }
+            BtnId::VolUp => {
+                draw_speaker_icon(hdc, cx - sc(s, 2), cy, s, color);
+                crate::ffi::MoveToEx(hdc, cx + sc(s, 3), cy - sc(s, 3), std::ptr::null_mut());
+                crate::ffi::LineTo(hdc, cx + sc(s, 4), cy);
+                crate::ffi::LineTo(hdc, cx + sc(s, 3), cy + sc(s, 3));
+                crate::ffi::MoveToEx(hdc, cx + sc(s, 5), cy - sc(s, 5), std::ptr::null_mut());
+                crate::ffi::LineTo(hdc, cx + sc(s, 7), cy);
+                crate::ffi::LineTo(hdc, cx + sc(s, 5), cy + sc(s, 5));
+            }
+            BtnId::Mute => {
+                draw_speaker_icon(hdc, cx - sc(s, 2), cy, s, color);
+                crate::ffi::MoveToEx(hdc, cx + sc(s, 2), cy - sc(s, 3), std::ptr::null_mut());
+                crate::ffi::LineTo(hdc, cx + sc(s, 7), cy + sc(s, 3));
+                crate::ffi::MoveToEx(hdc, cx + sc(s, 7), cy - sc(s, 3), std::ptr::null_mut());
+                crate::ffi::LineTo(hdc, cx + sc(s, 2), cy + sc(s, 3));
+            }
+            BtnId::Back => {
+                crate::ffi::MoveToEx(hdc, cx + sc(s, 3), cy - sc(s, 5), std::ptr::null_mut());
+                crate::ffi::LineTo(hdc, cx - sc(s, 4), cy);
+                crate::ffi::LineTo(hdc, cx + sc(s, 3), cy + sc(s, 5));
+                crate::ffi::LineTo(hdc, cx + sc(s, 3), cy - sc(s, 5));
+            }
+            BtnId::Home => {
+                let rad = sc(s, 5);
+                crate::ffi::Ellipse(hdc, cx - rad, cy - rad, cx + rad, cy + rad);
+            }
+            BtnId::Recents => {
+                let rad = sc(s, 4);
+                let cr = sc(s, 3);
+                crate::ffi::RoundRect(hdc, cx - rad, cy - rad, cx + rad + 1, cy + rad + 1, cr, cr);
+            }
+            _ => {}
+        }
+        SelectObject(hdc, old_b);
+        SelectObject(hdc, old_p);
+        DeleteObject(pen as HGDIOBJ);
+    }
+}
+
+fn is_icon_only(id: BtnId) -> bool {
+    matches!(
+        id,
+        BtnId::Pin | BtnId::Hide | BtnId::VolDown | BtnId::VolUp | BtnId::Mute | BtnId::Back | BtnId::Home | BtnId::Recents
+    )
+}
+
 fn paint(st: &CtrlState, hwnd: HWND) {
+    let acc = get_system_accent_palette(BG);
     unsafe {
         let mut ps: PAINTSTRUCT = std::mem::zeroed();
         let hdc_screen = BeginPaint(hwnd, &mut ps);
@@ -418,18 +523,18 @@ fn paint(st: &CtrlState, hwnd: HWND) {
                         draw_rounded_box(hdc, b.rect, sc(st.scale, 3), Some(BTN_HOVER), None);
                     }
                     let fg = if b.id == BtnId::Pin {
-                        if st.is_docked { PIN_ON } else { PIN_OFF }
+                        if st.is_docked { acc.pin_on } else { PIN_OFF }
                     } else if is_hov {
                         rgb(255, 255, 255)
                     } else {
                         TEXT_MUTED
                     };
-                    draw_text_line(hdc, b.label, b.rect, st.fonts[b.font_idx], fg, DT_CENTER);
+                    draw_ctrl_icon(hdc, b.id, b.rect, st.scale, fg, b.id == BtnId::Pin && st.is_docked);
                 }
                 BtnKind::Accent => {
-                    let bg = if is_pre { ACC_PRESS } else if is_hov { ACC_HOVER } else { ACC_BG };
-                    draw_rounded_box(hdc, b.rect, rad, Some(bg), Some(ACC_BORDER));
-                    draw_text_line(hdc, b.label, b.rect, st.fonts[b.font_idx], rgb(255, 255, 255), DT_CENTER);
+                    let bg = if is_pre { acc.press } else if is_hov { acc.hover } else { acc.base };
+                    draw_rounded_box(hdc, b.rect, rad, Some(bg), Some(acc.border));
+                    draw_text_line(hdc, b.label, b.rect, st.fonts[b.font_idx], acc.fg, DT_CENTER);
                 }
                 BtnKind::Danger => {
                     let bg = if is_pre { DNG_PRESS } else if is_hov { DNG_HOVER } else { DNG_BG };
@@ -439,7 +544,11 @@ fn paint(st: &CtrlState, hwnd: HWND) {
                 BtnKind::Normal => {
                     let bg = if is_pre { BTN_PRESS } else if is_hov { BTN_HOVER } else { BTN_BG };
                     draw_rounded_box(hdc, b.rect, rad, Some(bg), Some(BTN_BORDER));
-                    draw_text_line(hdc, b.label, b.rect, st.fonts[b.font_idx], TEXT_MAIN, DT_CENTER);
+                    if is_icon_only(b.id) {
+                        draw_ctrl_icon(hdc, b.id, b.rect, st.scale, if is_hov { rgb(255, 255, 255) } else { TEXT_MAIN }, false);
+                    } else {
+                        draw_text_line(hdc, b.label, b.rect, st.fonts[b.font_idx], TEXT_MAIN, DT_CENTER);
+                    }
                 }
             }
         }

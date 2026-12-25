@@ -58,6 +58,7 @@ enum Launcher {
             if s.AlwaysOnTop { args.append("--always-on-top") }
             if s.Fullscreen { args.append("--fullscreen") }
             if s.NoControl { args.append("--no-control") }
+            if s.SharpScaling { args.append("--render-driver=opengl") }
         }
 
         if s.RecordMp4 {
@@ -71,7 +72,7 @@ enum Launcher {
             DispatchQueue.main.async {
                 let alert = NSAlert()
                 alert.messageText = "scrcpy not found"
-                alert.informativeText = "Phone Mirror Auto doesn't bundle scrcpy so you can choose and update your own version.\n\nInstall it via Homebrew (brew install scrcpy), or download it from GitHub and select the folder in Phone Link → scrcpy folder."
+                alert.informativeText = "Phone Mirror Auto doesn't bundle scrcpy so you can choose and update your own version.\n\nInstall it via Homebrew (brew install scrcpy), or download it from GitHub and select the folder in Phone Mirror Auto → scrcpy folder."
                 alert.alertStyle = .warning
                 alert.addButton(withTitle: "Open scrcpy Releases")
                 alert.addButton(withTitle: "OK")

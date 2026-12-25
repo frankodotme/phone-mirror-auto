@@ -1,11 +1,17 @@
 [package]
-name = "scrcpy-rs"
-version = "1.0.0"
+name = "phone-mirror-auto"
+version = "1.4.0"
 edition = "2021"
+
+[[bin]]
+name = "PhoneMirrorAuto"
+path = "src/main.rs"
+
+[dependencies]
 
 [profile.release]
 opt-level = "s"
 lto = true
 codegen-units = 1
-strip = true
 panic = "abort"
+strip = true

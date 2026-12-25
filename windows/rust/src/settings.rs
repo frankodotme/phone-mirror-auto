@@ -2,7 +2,7 @@ use crate::ffi::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
 use std::fs;
 use std::path::PathBuf;
 
-pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+C";
+pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+P";
 
 pub fn exe_dir() -> PathBuf {
     std::env::current_exe()

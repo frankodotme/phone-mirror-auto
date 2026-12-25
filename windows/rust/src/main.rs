@@ -3,6 +3,7 @@
 mod adb;
 mod controls;
 mod ffi;
+mod ios;
 mod launcher;
 mod popup;
 mod settings;

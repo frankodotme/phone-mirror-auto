@@ -1,14 +1,23 @@
 import Carbon
 import Foundation
 
-let defaultHotkey = "Ctrl+Alt+C"
+let defaultHotkey = "Ctrl+Alt+P"
 
 enum AppPaths {
     static var appSupportDir: URL {
         let fm = FileManager.default
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = base.appendingPathComponent("scrcpyAUTO", isDirectory: true)
+        let dir = base.appendingPathComponent("PhoneMirrorAuto", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // One-time migration from legacy scrcpyAUTO folder
+        let newSettings = dir.appendingPathComponent("settings.json")
+        if !fm.fileExists(atPath: newSettings.path) {
+            let oldSettings = base.appendingPathComponent("scrcpyAUTO/settings.json")
+            if fm.fileExists(atPath: oldSettings.path) {
+                try? fm.copyItem(at: oldSettings, to: newSettings)
+            }
+        }
         return dir
     }
 
@@ -22,13 +31,13 @@ enum AppPaths {
 
     static var launchAgentURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents/me.franko.scrcpyauto.plist")
+            .appendingPathComponent("Library/LaunchAgents/me.franko.phonemirrorauto.plist")
     }
 
     static var recordsDir: URL {
         let fm = FileManager.default
         let dir = fm.homeDirectoryForCurrentUser
-            .appendingPathComponent("Movies/scrcpy", isDirectory: true)
+            .appendingPathComponent("Movies/PhoneMirrorAuto", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -58,12 +67,13 @@ struct AppSettings: Codable {
     var AllowedDevices: [String] = []
     var AllowedIPhones: [String] = []
     var ScrcpyDir: String = ""
+    var SharpScaling: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case RememberSettings, VideoCodec, BitRate, MaxSize, MaxFps, Orientation
         case AudioSource, AudioBufferVideo, AudioBufferOnly, AudioBitRate, VideoBuffer
         case ShowTouches, TurnScreenOff, StayAwake, AlwaysOnTop, Fullscreen, NoControl
-        case ShowControlBar, RecordMp4, Hotkey, AllowedDevices, AllowedIPhones, AllowedSerial, ScrcpyDir
+        case ShowControlBar, RecordMp4, Hotkey, AllowedDevices, AllowedIPhones, AllowedSerial, ScrcpyDir, SharpScaling
     }
 
     init() {}
@@ -84,6 +94,7 @@ struct AppSettings: Codable {
             AllowedIPhones = Array(NSOrderedSet(array: iphones.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })) as? [String] ?? []
         }
         ScrcpyDir = (try c.decodeIfPresent(String.self, forKey: .ScrcpyDir) ?? "").trimmingCharacters(in: .whitespaces)
+        SharpScaling = try c.decodeIfPresent(Bool.self, forKey: .SharpScaling) ?? false
 
         if !RememberSettings { return }
 
@@ -132,6 +143,7 @@ struct AppSettings: Codable {
         try c.encode(AllowedDevices, forKey: .AllowedDevices)
         try c.encode(AllowedIPhones, forKey: .AllowedIPhones)
         try c.encode(ScrcpyDir, forKey: .ScrcpyDir)
+        try c.encode(SharpScaling, forKey: .SharpScaling)
     }
 
     private static var cachedSettings: AppSettings?
@@ -180,6 +192,7 @@ struct AppSettings: Codable {
         loaded.AllowedDevices = AllowedDevices
         loaded.AllowedIPhones = AllowedIPhones
         loaded.ScrcpyDir = ScrcpyDir
+        loaded.SharpScaling = SharpScaling
         loaded.save()
     }
 }

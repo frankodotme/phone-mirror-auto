@@ -12,7 +12,8 @@ final class IPhoneSessionController: NSObject, NSWindowDelegate, AVCaptureFileOu
     private var audioOutput: AVCaptureAudioPreviewOutput?
     private var movieOutput: AVCaptureMovieFileOutput?
     private var videoDataOutput: AVCaptureVideoDataOutput?
-    private let sampleQueue = DispatchQueue(label: "me.franko.scrcpyauto.iphone.sample", qos: .utility)
+    private let sampleQueue = DispatchQueue(label: "me.franko.phonemirrorauto.iphone.sample", qos: .utility)
+    private lazy var ciContext = CIContext(options: nil)
 
     private var device: IPhoneDevice?
     private var currentMode: LaunchMode = .both
@@ -519,8 +520,7 @@ final class IPhoneSessionController: NSObject, NSWindowDelegate, AVCaptureFileOu
         if pendingScreenshot {
             pendingScreenshot = false
             let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-            let ctx = CIContext(options: nil)
-            if let cgImage = ctx.createCGImage(ciImage, from: ciImage.extent) {
+            if let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) {
                 let rep = NSBitmapImageRep(cgImage: cgImage)
                 if let png = rep.representation(using: .png, properties: [:]) {
                     let url = IPhoneManager.screenshotFilePath()

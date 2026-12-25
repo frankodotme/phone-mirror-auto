@@ -1,15 +1,16 @@
 use crate::adb::{
-    find_active_video_scrcpy, find_any_connected, get_authorized_devices,
+    find_active_video_scrcpy, find_any_connected, get_authorized_devices_with_state,
     is_system_shutting_down, kill_running_audio_only,
 };
 use crate::ffi::{
     wide, CloseHandle, CreateMutexW, CreateWindowExW, DefWindowProcW, DispatchMessageW,
-    FindWindowExW, GetAsyncKeyState, GetLastError, GetMessageW, GetModuleHandleW, IsIconic, KillTimer, OpenMutexW,
+    FindWindowExW, GetAsyncKeyState, GetLastError, GetMessageW, GetModuleHandleW, IsIconic, KillTimer, MessageBoxW, OpenMutexW,
     PostQuitMessage, RegisterClassExW, RegisterHotKey, SetForegroundWindow, SetTimer, ShowWindow,
     TranslateMessage, UnregisterHotKey, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, MOD_NOREPEAT,
     MSG, SW_RESTORE, UINT, VK_RMENU, WM_APP, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY,
     WM_QUERYENDSESSION, WM_TIMER, WNDCLASSEXW, WPARAM, WS_EX_TOOLWINDOW, WS_POPUP,
 };
+use crate::ios;
 use crate::launcher::{spawn_controls, spawn_popup};
 use crate::settings::{parse_hotkey, read_allowed_devices_raw, read_hotkey_raw, settings_path, DEFAULT_HOTKEY};
 use std::collections::HashSet;
@@ -136,9 +137,23 @@ fn on_hotkey() {
         return;
     }
 
-    // 3. Nothing running: hotkey ALWAYS opens for ANY connected device (even if not whitelisted)
+    // 3. Nothing running: hotkey ALWAYS opens for ANY connected Android device
     if let Some(serial) = find_any_connected() {
         spawn_popup(&serial);
+        return;
+    }
+
+    // 4. If only an iPhone/iPad is connected via USB (requires Apple Devices / iTunes usbmuxd)
+    if let Some(udid) = ios::get_usb_iphones().into_iter().next() {
+        let short = ios::short_udid(&udid);
+        let msg = wide(&format!(
+            "iPhone detected over USB ({}).\n\nWindows does not provide Apple's native USB screen-capture API (it is macOS-only). For live iPhone mirroring on Windows, use an AirPlay receiver (such as UxPlay or Let'sView), or run Phone Mirror Auto on macOS.",
+            short
+        ));
+        let title = wide("Phone Mirror Auto");
+        unsafe {
+            MessageBoxW(std::ptr::null_mut(), msg.as_ptr(), title.as_ptr(), 0x40); // MB_ICONINFORMATION
+        }
     }
 }
 
@@ -149,7 +164,8 @@ fn on_poll(st: &mut WatcherState) {
     reload_hotkey_if_changed(st, false);
 
     let allowed = read_allowed_devices_raw();
-    let current: HashSet<String> = get_authorized_devices().into_iter().collect();
+    let (devices, _daemon_alive) = get_authorized_devices_with_state(false);
+    let current: HashSet<String> = devices.into_iter().collect();
     st.seen.retain(|s| current.contains(s));
 
     for dev in current {
@@ -289,7 +305,7 @@ pub fn run() {
         }
 
         let mut seen = HashSet::new();
-        for d in get_authorized_devices() {
+        for d in get_authorized_devices_with_state(false).0 {
             seen.insert(d);
         }
 

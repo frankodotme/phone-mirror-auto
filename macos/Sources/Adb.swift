@@ -23,20 +23,24 @@ enum Adb {
     static var isShuttingDown = false
 
     static func getAuthorizedDevices() -> [String] {
-        if isShuttingDown { return [] }
+        getAuthorizedDevicesWithState().devices
+    }
+
+    static func getAuthorizedDevicesWithState(allowStartDaemon: Bool = true) -> (devices: [String], daemonAlive: Bool) {
+        if isShuttingDown { return ([], false) }
 
         // Fast path: direct TCP smartsocket query to ADB daemon (zero process spawns)
         if let text = queryAdbSmartSocket("host:devices") {
-            return parseDevices(text)
+            return (parseDevices(text), true)
         }
 
-        if isShuttingDown { return [] }
+        if isShuttingDown || !allowStartDaemon { return ([], false) }
 
         // Fallback: start adb daemon if it isn't running yet
         guard let output = runCapture(executable: adbURL, args: ["devices"]) else {
-            return []
+            return ([], false)
         }
-        return parseDevices(output)
+        return (parseDevices(output), true)
     }
 
     private static func queryAdbSmartSocket(_ command: String) -> String? {
@@ -187,6 +191,36 @@ enum Adb {
         spawnDetached(executable: adbURL, args: args)
     }
 
+    static func sendClipboardText(_ serial: String) {
+        guard let raw = NSPasteboard.general.string(forType: .string), !raw.isEmpty else {
+            return
+        }
+        // Android's `input text` handles printable ASCII; replace spaces with %s and single-quote for remote sh.
+        let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        DispatchQueue.global(qos: .userInitiated).async {
+            for (idx, line) in lines.enumerated() {
+                if !line.isEmpty {
+                    let asciiOnly = String(line.unicodeScalars.filter { $0.value >= 32 && $0.value <= 126 })
+                    if !asciiOnly.isEmpty {
+                        let encoded = asciiOnly.replacingOccurrences(of: " ", with: "%s")
+                        let quoted = "'" + encoded.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                        var args: [String] = []
+                        if !serial.isEmpty { args += ["-s", serial] }
+                        args += ["shell", "input", "text", quoted]
+                        _ = runCapture(executable: adbURL, args: args)
+                    }
+                }
+                if idx < lines.count - 1 {
+                    var args: [String] = []
+                    if !serial.isEmpty { args += ["-s", serial] }
+                    args += ["shell", "input", "keyevent", "66"]
+                    _ = runCapture(executable: adbURL, args: args)
+                }
+            }
+        }
+    }
+
     static func toggleRotate(_ serial: String) {
         DispatchQueue.global(qos: .userInitiated).async {
             var qArgs: [String] = []
@@ -244,6 +278,15 @@ enum Adb {
         }
     }
 
+    static func isPidScrcpy(_ pid: pid_t) -> Bool {
+        if pid <= 0 { return false }
+        var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let len = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
+        guard len > 0 else { return false }
+        let path = String(cString: pathBuffer)
+        return (path as NSString).lastPathComponent.lowercased() == "scrcpy"
+    }
+
     static func listScrcpyPids() -> [pid_t] {
         var pids = Set<pid_t>()
         for app in NSWorkspace.shared.runningApplications {
@@ -252,6 +295,9 @@ enum Adb {
             if name == "scrcpy" || exe == "scrcpy" {
                 pids.insert(app.processIdentifier)
             }
+        }
+        if !pids.isEmpty {
+            return Array(pids).sorted()
         }
         if let out = runCapture(executable: URL(fileURLWithPath: "/usr/bin/pgrep"), args: ["-x", "scrcpy"]) {
             for line in out.split(whereSeparator: \.isNewline) {
@@ -305,7 +351,7 @@ enum Adb {
 
     static func killRunningAudioOnly() -> Bool {
         if let pid = readAudioPid() {
-            if isPidAlive(pid) {
+            if isPidAlive(pid) && isPidScrcpy(pid) {
                 terminatePid(pid)
                 clearAudioPid()
                 return true
@@ -335,7 +381,7 @@ enum Adb {
                 DispatchQueue.main.async {
                     let alert = NSAlert()
                     alert.messageText = "Accessibility permission required"
-                    alert.informativeText = "To use Screen off / Screen on / Full / 1:1 buttons with scrcpy on macOS, enable scrcpyAUTO in System Settings → Privacy & Security → Accessibility."
+                    alert.informativeText = "To use Screen off / Screen on / Full / 1:1 buttons with scrcpy on macOS, enable Phone Mirror Auto in System Settings → Privacy & Security → Accessibility."
                     alert.alertStyle = .informational
                     alert.addButton(withTitle: "Open Settings")
                     alert.addButton(withTitle: "OK")

@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let controls = ControlsController()
     private let iPhoneSession = IPhoneSessionController()
     private var pollTimer: Timer?
+    private var pollInterval: TimeInterval = 2.0
     private var seenAndroid = Set<String>()
     private var seenIPhones = Set<String>()
     private var lockFd: Int32 = -1
@@ -72,15 +73,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HotkeyManager.shared.reloadIfChanged(force: true)
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let initialAndroid = Set(Adb.getAuthorizedDevices())
+            let initial = Adb.getAuthorizedDevicesWithState(allowStartDaemon: false)
             let initialIPhones = Set(IPhoneManager.connectedDevices().map(\.uniqueID))
             DispatchQueue.main.async {
-                self?.seenAndroid = initialAndroid
-                self?.seenIPhones = initialIPhones
+                guard let self = self else { return }
+                self.seenAndroid = Set(initial.devices)
+                self.seenIPhones = initialIPhones
+                self.schedulePoll(interval: initial.daemonAlive ? 2.0 : 10.0)
             }
         }
+    }
 
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+    private func schedulePoll(interval: TimeInterval) {
+        if pollInterval == interval && pollTimer != nil { return }
+        pollTimer?.invalidate()
+        pollInterval = interval
+        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             self?.onPoll()
         }
     }
@@ -116,11 +124,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupMenuBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            if let img = NSImage(systemSymbolName: "iphone.gen3", accessibilityDescription: "scrcpyAUTO") {
+            if let img = NSImage(systemSymbolName: "iphone.gen3", accessibilityDescription: "Phone Mirror Auto") {
                 img.isTemplate = true
                 button.image = img
+                button.toolTip = "Phone Mirror Auto"
             } else {
-                button.title = "scrcpy"
+                button.title = "PMA"
             }
         }
 
@@ -133,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func buildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
         let hk = formatDisplayHotkey(AppSettings.load().Hotkey)
-        let openItem = NSMenuItem(title: "Open Phone Link (\(hk))", action: #selector(menuOpenPopup), keyEquivalent: "")
+        let openItem = NSMenuItem(title: "Open Phone Mirror Auto (\(hk))", action: #selector(menuOpenPopup), keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
 
@@ -163,15 +172,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         loginItem.state = isLogin ? .on : .off
         menu.addItem(loginItem)
 
+        let sharpItem = NSMenuItem(title: "Sharp scaling (OpenGL mipmaps)", action: #selector(menuToggleSharpScaling), keyEquivalent: "")
+        sharpItem.target = self
+        sharpItem.state = AppSettings.load().SharpScaling ? .on : .off
+        menu.addItem(sharpItem)
+
         let settingsItem = NSMenuItem(title: "Reveal settings.json", action: #selector(menuRevealSettings), keyEquivalent: "")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "Quit scrcpyAUTO", action: #selector(menuQuit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit Phone Mirror Auto", action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
+    }
+
+    @objc private func menuToggleSharpScaling() {
+        var s = AppSettings.load()
+        s.SharpScaling.toggle()
+        s.save()
     }
 
     @objc private func menuOpenPopup() { onHotkey() }
@@ -192,6 +212,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         IPhoneManager.openMirroringApp()
     }
 
+    private static func xmlEscape(_ str: String) -> String {
+        str.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
     @objc private func menuToggleLogin() {
         let url = AppPaths.launchAgentURL
         let fm = FileManager.default
@@ -203,14 +231,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             p.waitUntilExit()
             try? fm.removeItem(at: url)
         } else {
-            let exe = Bundle.main.executablePath ?? ProcessInfo.processInfo.arguments[0]
+            let exe = Self.xmlEscape(Bundle.main.executablePath ?? ProcessInfo.processInfo.arguments[0])
             let plist = """
             <?xml version="1.0" encoding="UTF-8"?>
             <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
             <plist version="1.0">
             <dict>
                 <key>Label</key>
-                <string>me.franko.scrcpyauto</string>
+                <string>me.franko.phonemirrorauto</string>
                 <key>ProgramArguments</key>
                 <array>
                     <string>\(exe)</string>
@@ -307,14 +335,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Adb.isShuttingDown { return }
         HotkeyManager.shared.reloadIfChanged(force: false)
 
-        // iPhone discovery is event-driven via AVCaptureDevice notifications (zero idle polling)
+        // iPhone discovery is event-driven via AVCaptureDevice notifications (zero idle polling).
+        // Android uses direct TCP smartsocket (0 spawns) with adaptive backoff when ADB daemon is down.
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let currentAndroid = Set(Adb.getAuthorizedDevices())
+            let res = Adb.getAuthorizedDevicesWithState(allowStartDaemon: false)
+            let currentAndroid = Set(res.devices)
             let allowedAndroid = AppSettings.load().AllowedDevices
 
             DispatchQueue.main.async {
                 guard let self = self, !Adb.isShuttingDown else { return }
 
+                self.schedulePoll(interval: res.daemonAlive ? 2.0 : 10.0)
                 self.seenAndroid.formIntersection(currentAndroid)
                 for dev in currentAndroid where !self.seenAndroid.contains(dev) {
                     self.seenAndroid.insert(dev)

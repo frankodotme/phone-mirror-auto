@@ -23,6 +23,18 @@ private func c(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> NS
     NSColor(srgbRed: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: a)
 }
 
+private func blend(_ base: NSColor, toward target: NSColor, amount: CGFloat) -> NSColor {
+    let a = base.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 46/255, green: 108/255, blue: 224/255, alpha: 1)
+    let b = target.usingColorSpace(.sRGB) ?? target
+    let t = max(0, min(1, amount))
+    return NSColor(
+        srgbRed: a.redComponent + (b.redComponent - a.redComponent) * t,
+        green: a.greenComponent + (b.greenComponent - a.greenComponent) * t,
+        blue: a.blueComponent + (b.blueComponent - a.blueComponent) * t,
+        alpha: 1
+    )
+}
+
 private enum Palette {
     static let bgWin = c(22, 22, 25)
     static let bgCard = c(30, 30, 34)
@@ -32,16 +44,26 @@ private enum Palette {
     static let textSub = c(146, 146, 158)
     static let textMuted = c(110, 110, 122)
     static let textCheck = c(218, 218, 226)
-    static let textAccent = c(134, 182, 255)
     static let textDanger = c(232, 134, 140)
 
     static let dotOnline = c(68, 198, 126)
     static let dotOffline = c(110, 110, 122)
 
-    static let priBg = c(46, 108, 224)
-    static let priHover = c(60, 124, 242)
-    static let priPress = c(38, 92, 196)
-    static let priBorder = c(70, 132, 245)
+    static var accentBase: NSColor {
+        let base = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? c(46, 108, 224)
+        return blend(base, toward: c(20, 20, 24), amount: 0.10)
+    }
+    static var priBg: NSColor { accentBase }
+    static var priHover: NSColor { blend(accentBase, toward: .white, amount: 0.14) }
+    static var priPress: NSColor { blend(accentBase, toward: .black, amount: 0.18) }
+    static var priBorder: NSColor { blend(accentBase, toward: .white, amount: 0.24) }
+    static var textAccent: NSColor { blend(accentBase, toward: .white, amount: 0.42) }
+    static var accSoftBg: NSColor { blend(bgCard, toward: accentBase, amount: 0.26) }
+    static var priFg: NSColor {
+        let a = priBg.usingColorSpace(.sRGB) ?? priBg
+        let lum = 0.299 * a.redComponent + 0.587 * a.greenComponent + 0.114 * a.blueComponent
+        return lum > 0.65 ? c(18, 18, 22) : .white
+    }
 
     static let btnBg = c(38, 38, 44)
     static let btnHover = c(49, 49, 57)
@@ -60,7 +82,6 @@ private enum Palette {
     static let popBorder = c(68, 68, 78)
     static let popRowHover = c(52, 38, 42)
 
-    static let accSoftBg = c(32, 48, 76)
     static let dngSoftBg = c(50, 34, 38)
     static let dngSoftHov = c(68, 42, 48)
     static let dngBorder = c(112, 64, 70)
@@ -335,7 +356,7 @@ final class PopupController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = "Phone Link"
+        win.title = "Phone Mirror Auto"
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = Palette.bgWin
         win.isReleasedWhenClosed = false
@@ -489,6 +510,8 @@ private final class PopupContentView: NSView {
     private var optMenu: PopupItemId?
     private var optMenuHover: Int?
     private var recordingHotkey = false
+    private var scrcpyDetected = false
+    private var colorObserver: NSObjectProtocol?
 
     private let fontNormal = NSFont.systemFont(ofSize: 12, weight: .regular)
     private let fontTitle = NSFont.systemFont(ofSize: 15, weight: .semibold)
@@ -508,7 +531,21 @@ private final class PopupContentView: NSView {
         self.activeIndex = min(activeIndex, max(0, targets.count - 1))
         self.sizeChoices = sizeChoices
         self.settings = settings
+        self.scrcpyDetected = FileManager.default.isExecutableFile(atPath: resolveScrcpyDir().appendingPathComponent("scrcpy").path)
         super.init(frame: frame)
+        colorObserver = NotificationCenter.default.addObserver(
+            forName: NSColor.systemColorsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.needsDisplay = true
+        }
+    }
+
+    deinit {
+        if let obs = colorObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -575,6 +612,7 @@ private final class PopupContentView: NSView {
     func setScrcpyDir(_ path: String) {
         settings.ScrcpyDir = path
         settings.saveLiveFields()
+        scrcpyDetected = FileManager.default.isExecutableFile(atPath: resolveScrcpyDir().appendingPathComponent("scrcpy").path)
         needsDisplay = true
     }
 
@@ -704,7 +742,7 @@ private final class PopupContentView: NSView {
             case .btnBoth:
                 let bg = pre ? Palette.priPress : (hov ? Palette.priHover : Palette.priBg)
                 drawRoundedBox(item.rect, radius: 7, fill: bg, stroke: Palette.priBorder)
-                drawTextLine("Video + Audio", in: item.rect, font: fontBtn, color: .white, alignment: .center)
+                drawTextLine("Video + Audio", in: item.rect, font: fontBtn, color: Palette.priFg, alignment: .center)
             case .btnVideo:
                 let bg = pre ? Palette.btnPress : (hov ? Palette.btnHover : Palette.btnBg)
                 drawRoundedBox(item.rect, radius: 7, fill: bg, stroke: Palette.btnBorder)
@@ -768,8 +806,7 @@ private final class PopupContentView: NSView {
                 drawRoundedBox(item.rect, radius: 5, fill: bg, stroke: Palette.inputBorder)
                 let display: String
                 if settings.ScrcpyDir.isEmpty {
-                    let found = FileManager.default.isExecutableFile(atPath: resolveScrcpyDir().appendingPathComponent("scrcpy").path)
-                    display = found ? "Auto" : "Auto (not found)"
+                    display = scrcpyDetected ? "Auto" : "Auto (not found)"
                 } else {
                     let url = URL(fileURLWithPath: settings.ScrcpyDir)
                     let name = url.lastPathComponent
@@ -843,7 +880,7 @@ private final class PopupContentView: NSView {
         let fill = (checked ? Palette.priBg : Palette.chkBg).withAlphaComponent(alpha)
         let bd = (checked ? Palette.priBorder : (hover ? Palette.chkBorderHov : Palette.chkBorder)).withAlphaComponent(alpha)
         drawRoundedBox(br, radius: 4, fill: fill, stroke: bd)
-        if checked { drawCheckmark(in: br, color: NSColor.white.withAlphaComponent(alpha)) }
+        if checked { drawCheckmark(in: br, color: Palette.priFg.withAlphaComponent(alpha)) }
         let tr = CGRect(x: br.maxX + 8, y: rect.minY, width: rect.maxX - br.maxX - 8, height: rect.height)
         drawTextLine(text, in: tr, font: font, color: color, alignment: .left)
     }

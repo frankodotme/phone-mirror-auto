@@ -1,6 +1,7 @@
 use crate::adb::{
     clear_audio_pid, find_window_for_pid, save_audio_pid, scrcpy_exe, CREATE_NO_WINDOW,
 };
+use crate::ffi::{wide, MessageBoxW};
 use crate::settings::{resolve_scrcpy_dir, Settings};
 use std::fs;
 use std::os::windows::process::CommandExt;
@@ -118,7 +119,17 @@ pub fn launch_scrcpy(mode: Mode, serial: &str, s: &Settings) {
     };
 
     let scrcpy_dir = resolve_scrcpy_dir();
-    let Ok(child) = Command::new(scrcpy_exe())
+    let exe_path = scrcpy_exe();
+    if !exe_path.exists() {
+        let msg = wide("scrcpy.exe not found.\n\nPhone Mirror Auto doesn't bundle scrcpy so you can choose and update your own version.\n\nInstall scrcpy (e.g. winget install Genymobile.scrcpy), then select its folder in Phone Mirror Auto.");
+        let title = wide("Phone Mirror Auto");
+        unsafe {
+            MessageBoxW(std::ptr::null_mut(), msg.as_ptr(), title.as_ptr(), 0x30); // MB_ICONWARNING
+        }
+        return;
+    }
+
+    let Ok(child) = Command::new(exe_path)
         .args(&args)
         .current_dir(&scrcpy_dir)
         .creation_flags(flags)

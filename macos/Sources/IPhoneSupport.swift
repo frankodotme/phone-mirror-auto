@@ -182,7 +182,7 @@ enum IPhoneManager {
                 }
             } else if status != .authorized {
                 ok = false
-                errorMsg = "Camera permission is denied. Enable it for scrcpyAUTO in System Settings → Privacy & Security → Camera."
+                errorMsg = "Camera permission is denied. Enable it for Phone Mirror Auto in System Settings → Privacy & Security → Camera."
             }
         }
 
@@ -199,7 +199,7 @@ enum IPhoneManager {
                 }
             } else if status != .authorized && ok {
                 ok = false
-                errorMsg = "Microphone permission is denied. Enable it for scrcpyAUTO in System Settings → Privacy & Security → Microphone."
+                errorMsg = "Microphone permission is denied. Enable it for Phone Mirror Auto in System Settings → Privacy & Security → Microphone."
             }
         }
 

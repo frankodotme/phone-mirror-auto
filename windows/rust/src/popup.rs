@@ -1,7 +1,7 @@
 use crate::adb::{get_authorized_devices, get_device_max_size, get_device_model};
 use crate::ffi::{
     draw_checkmark, draw_chevron_down, draw_dot, draw_rounded_box, draw_text_line, force_foreground,
-    get_dpi_scale, make_font, pick_folder, pt_in_rect, rgb, set_window_dark_round, wide,
+    get_dpi_scale, get_system_accent_palette, make_font, pick_folder, pt_in_rect, rgb, set_window_dark_round, wide, AccentPalette,
     AdjustWindowRectEx, BeginPaint, BitBlt, CloseHandle, CreateCompatibleBitmap,
     CreateCompatibleDC, CreateMutexW, CreateSolidBrush, CreateWindowExW, DefWindowProcW, DeleteDC,
     DeleteObject, DestroyWindow, DispatchMessageW, EndPaint, FillRect, FindWindowExW,
@@ -27,16 +27,10 @@ const TEXT_MAIN: COLORREF = rgb(240, 240, 244);
 const TEXT_SUB: COLORREF = rgb(146, 146, 158);
 const TEXT_MUTED: COLORREF = rgb(110, 110, 122);
 const TEXT_CHECK: COLORREF = rgb(218, 218, 226);
-const TEXT_ACCENT: COLORREF = rgb(134, 182, 255);
 const TEXT_DANGER: COLORREF = rgb(232, 134, 140);
 
 const DOT_ONLINE: COLORREF = rgb(68, 198, 126);
 const DOT_OFFLINE: COLORREF = rgb(110, 110, 122);
-
-const PRI_BG: COLORREF = rgb(46, 108, 224);
-const PRI_HOVER: COLORREF = rgb(60, 124, 242);
-const PRI_PRESS: COLORREF = rgb(38, 92, 196);
-const PRI_BORDER: COLORREF = rgb(70, 132, 245);
 
 const BTN_BG: COLORREF = rgb(38, 38, 44);
 const BTN_HOVER: COLORREF = rgb(49, 49, 57);
@@ -55,7 +49,6 @@ const POP_BG: COLORREF = rgb(36, 36, 42);
 const POP_BORDER: COLORREF = rgb(68, 68, 78);
 const POP_ROW_HOVER: COLORREF = rgb(52, 38, 42);
 
-const ACC_SOFT_BG: COLORREF = rgb(32, 48, 76);
 const DNG_SOFT_BG: COLORREF = rgb(50, 34, 38);
 const DNG_SOFT_HOV: COLORREF = rgb(68, 42, 48);
 const DNG_BORDER: COLORREF = rgb(112, 64, 70);
@@ -408,22 +401,23 @@ fn opt_popover_row_rect(st: &PopupState, pop: RECT, idx: usize) -> RECT {
     RECT { left: pop.left + pad_x, top, right: pop.right - pad_x, bottom: top + row_h }
 }
 
-fn draw_checkbox(hdc: crate::ffi::HDC, r: RECT, scale: f32, font: HFONT, text: &str, checked: bool, text_color: COLORREF, hover: bool) {
+fn draw_checkbox(hdc: crate::ffi::HDC, r: RECT, scale: f32, font: HFONT, text: &str, checked: bool, text_color: COLORREF, hover: bool, acc: &AccentPalette) {
     let box_sz = sc(scale, 15);
     let by = r.top + (r.bottom - r.top - box_sz) / 2;
     let br = RECT { left: r.left, top: by, right: r.left + box_sz, bottom: by + box_sz };
-    let fill = if checked { PRI_BG } else { CHK_BG };
-    let border = if checked { PRI_BORDER } else if hover { CHK_BORDER_HOV } else { CHK_BORDER };
+    let fill = if checked { acc.base } else { CHK_BG };
+    let border = if checked { acc.border } else if hover { CHK_BORDER_HOV } else { CHK_BORDER };
     draw_rounded_box(hdc, br, sc(scale, 4), Some(fill), Some(border));
     if checked {
         let thick = if scale >= 1.25 { 2 } else { 1 };
-        draw_checkmark(hdc, br, rgb(255, 255, 255), thick);
+        draw_checkmark(hdc, br, acc.fg, thick);
     }
     let tr = RECT { left: br.right + sc(scale, 8), top: r.top, right: r.right, bottom: r.bottom };
     draw_text_line(hdc, text, tr, font, text_color, DT_LEFT);
 }
 
 fn paint(st: &PopupState, hwnd: HWND) {
+    let acc = get_system_accent_palette(BG_CARD);
     unsafe {
         let mut ps: PAINTSTRUCT = std::mem::zeroed();
         let hdc_screen = BeginPaint(hwnd, &mut ps);
@@ -475,9 +469,9 @@ fn paint(st: &PopupState, hwnd: HWND) {
             let pre = !any_menu_open && st.pressed == Some(i);
             match item.id {
                 ItemId::BtnBoth => {
-                    let bg = if pre { PRI_PRESS } else if hov { PRI_HOVER } else { PRI_BG };
-                    draw_rounded_box(hdc, item.rect, rad, Some(bg), Some(PRI_BORDER));
-                    draw_text_line(hdc, "Video + Audio", item.rect, st.fonts[2], rgb(255, 255, 255), DT_CENTER);
+                    let bg = if pre { acc.press } else if hov { acc.hover } else { acc.base };
+                    draw_rounded_box(hdc, item.rect, rad, Some(bg), Some(acc.border));
+                    draw_text_line(hdc, "Video + Audio", item.rect, st.fonts[2], acc.fg, DT_CENTER);
                 }
                 ItemId::BtnVideo => {
                     let bg = if pre { BTN_PRESS } else if hov { BTN_HOVER } else { BTN_BG };
@@ -512,7 +506,7 @@ fn paint(st: &PopupState, hwnd: HWND) {
                     };
                     let is_open = st.opt_menu == Some(item.id);
                     let bg = if pre { BTN_PRESS } else if is_open || hov { INPUT_HOVER } else { INPUT_BG };
-                    let bd = if is_open { PRI_BORDER } else { INPUT_BORDER };
+                    let bd = if is_open { acc.border } else { INPUT_BORDER };
                     draw_rounded_box(hdc, item.rect, rad_sm, Some(bg), Some(bd));
                     let tr = RECT { left: item.rect.left + sc(st.scale, 10), top: item.rect.top, right: item.rect.right - sc(st.scale, 20), bottom: item.rect.bottom };
                     draw_text_line(hdc, val, tr, st.fonts[0], TEXT_MAIN, DT_LEFT);
@@ -523,7 +517,7 @@ fn paint(st: &PopupState, hwnd: HWND) {
                 ItemId::BtnWlSelect => {
                     let active = st.wl_menu_open;
                     let bg = if active || hov { INPUT_HOVER } else { INPUT_BG };
-                    let bd = if active { PRI_BORDER } else { INPUT_BORDER };
+                    let bd = if active { acc.border } else { INPUT_BORDER };
                     draw_rounded_box(hdc, item.rect, rad_sm, Some(bg), Some(bd));
                     let count = st.settings.allowed_devices.len();
                     let label_owned = if count == 0 {
@@ -545,23 +539,23 @@ fn paint(st: &PopupState, hwnd: HWND) {
                     let bg = if is_wl {
                         if pre { DNG_SOFT_BG } else if hov { DNG_SOFT_HOV } else { DNG_SOFT_BG }
                     } else if pre {
-                        PRI_PRESS
+                        acc.press
                     } else if hov {
-                        PRI_HOVER
+                        acc.hover
                     } else {
-                        ACC_SOFT_BG
+                        acc.soft_bg
                     };
-                    let bd = if is_wl { DNG_BORDER } else { PRI_BORDER };
-                    let fg = if is_wl { TEXT_DANGER } else { TEXT_ACCENT };
+                    let bd = if is_wl { DNG_BORDER } else { acc.border };
+                    let fg = if is_wl { TEXT_DANGER } else { acc.text };
                     draw_rounded_box(hdc, item.rect, rad_sm, Some(bg), Some(bd));
                     draw_text_line(hdc, if is_wl { "−" } else { "+" }, item.rect, st.fonts[2], fg, DT_CENTER);
                 }
                 ItemId::BtnHotkey => {
-                    let bg = if st.recording_hotkey { ACC_SOFT_BG } else if pre { BTN_PRESS } else if hov { INPUT_HOVER } else { INPUT_BG };
-                    let bd = if st.recording_hotkey { PRI_BORDER } else { INPUT_BORDER };
+                    let bg = if st.recording_hotkey { acc.soft_bg } else if pre { BTN_PRESS } else if hov { INPUT_HOVER } else { INPUT_BG };
+                    let bd = if st.recording_hotkey { acc.border } else { INPUT_BORDER };
                     draw_rounded_box(hdc, item.rect, rad_sm, Some(bg), Some(bd));
                     let txt = if st.recording_hotkey { "Press keys..." } else { st.settings.hotkey.as_str() };
-                    let fg = if st.recording_hotkey { TEXT_ACCENT } else { TEXT_MAIN };
+                    let fg = if st.recording_hotkey { acc.text } else { TEXT_MAIN };
                     draw_text_line(hdc, txt, item.rect, st.fonts[3], fg, DT_CENTER);
                 }
                 ItemId::BtnScrcpyDir => {
@@ -585,15 +579,15 @@ fn paint(st: &PopupState, hwnd: HWND) {
                     let tr = RECT { left: item.rect.left + sc(st.scale, 8), top: item.rect.top, right: item.rect.right - sc(st.scale, 8), bottom: item.rect.bottom };
                     draw_text_line(hdc, &display_owned, tr, st.fonts[3], fg, DT_CENTER);
                 }
-                ItemId::ChkScreenOff => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Turn screen off", st.settings.turn_screen_off, TEXT_CHECK, hov),
-                ItemId::ChkStayAwake => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Stay awake", st.settings.stay_awake, TEXT_CHECK, hov),
-                ItemId::ChkTouches => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Show touches", st.settings.show_touches, TEXT_CHECK, hov),
-                ItemId::ChkTop => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Always on top", st.settings.always_on_top, TEXT_CHECK, hov),
-                ItemId::ChkFull => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Fullscreen", st.settings.fullscreen, TEXT_CHECK, hov),
-                ItemId::ChkNoCtrl => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "View only", st.settings.no_control, TEXT_CHECK, hov),
-                ItemId::ChkCtrlBar => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Control bar", st.settings.show_control_bar, TEXT_CHECK, hov),
-                ItemId::ChkRecord => draw_checkbox(hdc, item.rect, st.scale, st.fonts[3], "Record MP4", st.settings.record_mp4, TEXT_SUB, hov),
-                ItemId::ChkRemember => draw_checkbox(hdc, item.rect, st.scale, st.fonts[3], "Remember settings", st.settings.remember_settings, TEXT_SUB, hov),
+                ItemId::ChkScreenOff => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Turn screen off", st.settings.turn_screen_off, TEXT_CHECK, hov, &acc),
+                ItemId::ChkStayAwake => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Stay awake", st.settings.stay_awake, TEXT_CHECK, hov, &acc),
+                ItemId::ChkTouches => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Show touches", st.settings.show_touches, TEXT_CHECK, hov, &acc),
+                ItemId::ChkTop => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Always on top", st.settings.always_on_top, TEXT_CHECK, hov, &acc),
+                ItemId::ChkFull => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Fullscreen", st.settings.fullscreen, TEXT_CHECK, hov, &acc),
+                ItemId::ChkNoCtrl => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "View only", st.settings.no_control, TEXT_CHECK, hov, &acc),
+                ItemId::ChkCtrlBar => draw_checkbox(hdc, item.rect, st.scale, st.fonts[0], "Control bar", st.settings.show_control_bar, TEXT_CHECK, hov, &acc),
+                ItemId::ChkRecord => draw_checkbox(hdc, item.rect, st.scale, st.fonts[3], "Record MP4", st.settings.record_mp4, TEXT_SUB, hov, &acc),
+                ItemId::ChkRemember => draw_checkbox(hdc, item.rect, st.scale, st.fonts[3], "Remember settings", st.settings.remember_settings, TEXT_SUB, hov, &acc),
             }
         }
 
@@ -632,10 +626,10 @@ fn paint(st: &PopupState, hwnd: HWND) {
                 if r_hov {
                     draw_rounded_box(hdc, row, sc(st.scale, 4), Some(BTN_HOVER), None);
                 } else if is_sel {
-                    draw_rounded_box(hdc, row, sc(st.scale, 4), Some(ACC_SOFT_BG), None);
+                    draw_rounded_box(hdc, row, sc(st.scale, 4), Some(acc.soft_bg), None);
                 }
                 let txt_r = RECT { left: row.left + sc(st.scale, 8), top: row.top, right: row.right - sc(st.scale, 8), bottom: row.bottom };
-                let fg = if is_sel { TEXT_ACCENT } else if r_hov { TEXT_MAIN } else { TEXT_CHECK };
+                let fg = if is_sel { acc.text } else if r_hov { TEXT_MAIN } else { TEXT_CHECK };
                 let display = if opt_id == ItemId::OptSize {
                     format_res_label(st, val)
                 } else {
@@ -1050,7 +1044,7 @@ pub fn run(serial_arg: String) {
         let wx = (sx - ww) / 2;
         let wy = (sy - wh) / 2;
 
-        let title = wide("Phone Link");
+        let title = wide("Phone Mirror Auto");
         let hwnd = CreateWindowExW(
             0,
             cls.as_ptr(),

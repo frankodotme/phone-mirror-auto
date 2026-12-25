@@ -18,7 +18,7 @@
   "NoControl": false,
   "ShowControlBar": true,
   "RecordMp4": false,
-  "Hotkey": "Ctrl+Alt+C",
+  "Hotkey": "Ctrl+Alt+P",
   "AllowedDevices": [],
   "ScrcpyDir": ""
 }

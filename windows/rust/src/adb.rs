@@ -31,8 +31,13 @@ pub fn is_system_shutting_down() -> bool {
 }
 
 pub fn get_authorized_devices() -> Vec<String> {
+    get_authorized_devices_with_state(true).0
+}
+
+/// Returns (devices, adb_daemon_alive). When allow_start_daemon is false, avoids spawning adb.exe during idle polling.
+pub fn get_authorized_devices_with_state(allow_start_daemon: bool) -> (Vec<String>, bool) {
     if is_system_shutting_down() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
 
     // Fast path: direct TCP smartsocket query to ADB daemon (zero process spawns)
@@ -50,7 +55,7 @@ pub fn get_authorized_devices() -> Vec<String> {
                             let mut payload = vec![0u8; len];
                             if stream.read_exact(&mut payload).is_ok() {
                                 if let Ok(text) = String::from_utf8(payload) {
-                                    return parse_devices(&text);
+                                    return (parse_devices(&text), true);
                                 }
                             }
                         }
@@ -60,9 +65,9 @@ pub fn get_authorized_devices() -> Vec<String> {
         }
     }
 
-    // Never spawn adb.exe while Windows is shutting down or logging off
-    if is_system_shutting_down() {
-        return Vec::new();
+    // Never spawn adb.exe while Windows is shutting down or logging off, or during idle backoff
+    if is_system_shutting_down() || !allow_start_daemon {
+        return (Vec::new(), false);
     }
 
     // Fallback: adb.exe if daemon isn't started yet
@@ -73,9 +78,9 @@ pub fn get_authorized_devices() -> Vec<String> {
         .stderr(Stdio::null())
         .output()
     else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
-    parse_devices(&String::from_utf8_lossy(&out.stdout))
+    (parse_devices(&String::from_utf8_lossy(&out.stdout)), true)
 }
 
 fn parse_devices(output: &str) -> Vec<String> {
@@ -164,6 +169,80 @@ pub fn adb_keyevent(serial: &str, keycode: u32) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+}
+
+pub fn read_clipboard_text() -> Option<String> {
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if crate::ffi::OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let h = crate::ffi::GetClipboardData(CF_UNICODETEXT);
+        let result = if !h.is_null() {
+            let ptr = crate::ffi::GlobalLock(h) as *const u16;
+            if !ptr.is_null() {
+                let mut len = 0usize;
+                while *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let slice = std::slice::from_raw_parts(ptr, len);
+                let text = String::from_utf16_lossy(slice);
+                crate::ffi::GlobalUnlock(h);
+                Some(text)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        crate::ffi::CloseClipboard();
+        result
+    }
+}
+
+pub fn adb_send_clipboard_text(serial: &str) {
+    let Some(raw) = read_clipboard_text() else {
+        return;
+    };
+    if raw.is_empty() {
+        return;
+    }
+    let serial_owned = serial.to_string();
+    std::thread::spawn(move || {
+        let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+        let lines: Vec<&str> = normalized.split('\n').collect();
+        for (idx, line) in lines.iter().enumerate() {
+            if !line.is_empty() {
+                let ascii: String = line.chars().filter(|c| (' '..='~').contains(c)).collect();
+                if !ascii.is_empty() {
+                    let encoded = ascii.replace(' ', "%s");
+                    let quoted = format!("'{}'", encoded.replace('\'', "'\\''"));
+                    let mut cmd = Command::new(adb_exe());
+                    if !serial_owned.is_empty() {
+                        cmd.args(["-s", &serial_owned]);
+                    }
+                    let _ = cmd
+                        .args(["shell", "input", "text", &quoted])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+            }
+            if idx + 1 < lines.len() {
+                let mut cmd = Command::new(adb_exe());
+                if !serial_owned.is_empty() {
+                    cmd.args(["-s", &serial_owned]);
+                }
+                let _ = cmd
+                    .args(["shell", "input", "keyevent", "66"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+    });
 }
 
 pub fn adb_toggle_rotate(serial: &str) {
@@ -312,7 +391,7 @@ pub fn find_active_video_scrcpy() -> Option<(u32, HWND)> {
 
 pub fn kill_running_audio_only() -> bool {
     if let Some(pid) = read_audio_pid() {
-        if is_pid_alive(pid) {
+        if is_pid_alive(pid) && list_scrcpy_pids().contains(&pid) {
             terminate_pid(pid);
             clear_audio_pid();
             return true;

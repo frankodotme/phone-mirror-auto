@@ -6,6 +6,18 @@ private func cc(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> N
     NSColor(srgbRed: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: a)
 }
 
+private func cblend(_ base: NSColor, toward target: NSColor, amount: CGFloat) -> NSColor {
+    let a = base.usingColorSpace(.sRGB) ?? cc(38, 76, 140)
+    let b = target.usingColorSpace(.sRGB) ?? target
+    let t = max(0, min(1, amount))
+    return NSColor(
+        srgbRed: a.redComponent + (b.redComponent - a.redComponent) * t,
+        green: a.greenComponent + (b.greenComponent - a.greenComponent) * t,
+        blue: a.blueComponent + (b.blueComponent - a.blueComponent) * t,
+        alpha: 1
+    )
+}
+
 private enum CtrlPalette {
     static let bg = cc(30, 30, 32)
     static let border = cc(56, 56, 64)
@@ -18,10 +30,18 @@ private enum CtrlPalette {
     static let btnPress = cc(35, 35, 40)
     static let btnBorder = cc(56, 56, 64)
 
-    static let accBg = cc(38, 76, 140)
-    static let accHover = cc(48, 92, 168)
-    static let accPress = cc(31, 63, 118)
-    static let accBorder = cc(52, 98, 173)
+    static var accentRaw: NSColor {
+        NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? cc(76, 139, 245)
+    }
+    static var accBg: NSColor { cblend(accentRaw, toward: cc(20, 20, 24), amount: 0.25) }
+    static var accHover: NSColor { cblend(accentRaw, toward: cc(20, 20, 24), amount: 0.12) }
+    static var accPress: NSColor { cblend(accentRaw, toward: .black, amount: 0.36) }
+    static var accBorder: NSColor { cblend(accentRaw, toward: .white, amount: 0.08) }
+    static var accFg: NSColor {
+        let a = accBg.usingColorSpace(.sRGB) ?? accBg
+        let lum = 0.299 * a.redComponent + 0.587 * a.greenComponent + 0.114 * a.blueComponent
+        return lum > 0.65 ? cc(18, 18, 22) : .white
+    }
 
     static let dngBg = cc(30, 30, 32)
     static let dngHover = cc(52, 36, 39)
@@ -29,7 +49,7 @@ private enum CtrlPalette {
     static let dngBorder = cc(59, 43, 46)
     static let dngText = cc(212, 136, 142)
 
-    static let pinOn = cc(76, 139, 245)
+    static var pinOn: NSColor { cblend(accentRaw, toward: .white, amount: 0.15) }
     static let pinOff = cc(104, 104, 117)
 }
 
@@ -37,7 +57,7 @@ private enum CtrlBtnKind { case normal, accent, danger, icon }
 
 private enum CtrlBtnId {
     case pin, hide, screenOff, screenOn, rotate, full, oneToOne
-    case volDown, volUp, mute, back, home, recents, notif, power
+    case volDown, volUp, mute, back, home, recents, notif, pasteText, power
     case switchMode, disconnect
 }
 
@@ -104,6 +124,7 @@ private func buildCtrlLayout() -> CtrlLayout {
     y += btnH + gap
 
     addFull(.notif, "Notifications", .normal)
+    addFull(.pasteText, "Paste text", .normal)
     addFull(.power, "Power / Lock", .normal)
     y += 3
 
@@ -372,6 +393,8 @@ final class ControlsController: NSObject {
             Adb.keyevent(serial, keycode: 187)
         case .notif:
             Adb.expandNotifications(serial)
+        case .pasteText:
+            Adb.sendClipboardText(serial)
         case .power:
             Adb.keyevent(serial, keycode: 26)
         case .switchMode:
@@ -400,6 +423,7 @@ private final class ControlsContentView: NSView {
     private var pressedIdx: Int?
     private var dragStartScreen: CGPoint?
     private var windowStartOrigin: CGPoint?
+    private var colorObserver: NSObjectProtocol?
 
     private let fonts: [NSFont] = [
         NSFont.systemFont(ofSize: 11.5, weight: .regular),
@@ -411,6 +435,19 @@ private final class ControlsContentView: NSView {
     init(frame: CGRect, layout: CtrlLayout) {
         self.layout = layout
         super.init(frame: frame)
+        colorObserver = NotificationCenter.default.addObserver(
+            forName: NSColor.systemColorsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.needsDisplay = true
+        }
+    }
+
+    deinit {
+        if let obs = colorObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -426,6 +463,104 @@ private final class ControlsContentView: NSView {
             owner: self,
             userInfo: nil
         ))
+    }
+
+    private func drawCtrlIcon(_ id: CtrlBtnId, in rect: CGRect, color: NSColor, filled: Bool) {
+        let cx = rect.midX
+        let cy = rect.midY
+        color.setStroke()
+        color.setFill()
+
+        let path = NSBezierPath()
+        path.lineWidth = 1.45
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+
+        switch id {
+        case .pin:
+            // Minimal pushpin / thumbtack
+            let head = NSBezierPath(ovalIn: CGRect(x: cx - 3.6, y: cy - 5.0, width: 7.2, height: 7.2))
+            if filled {
+                head.fill()
+            } else {
+                head.lineWidth = 1.35
+                head.stroke()
+            }
+            path.move(to: CGPoint(x: cx, y: cy + 2.2))
+            path.line(to: CGPoint(x: cx, y: cy + 6.0))
+            path.lineWidth = 1.5
+            path.stroke()
+        case .hide:
+            let d: CGFloat = 4.0
+            path.move(to: CGPoint(x: cx - d, y: cy - d))
+            path.line(to: CGPoint(x: cx + d, y: cy + d))
+            path.move(to: CGPoint(x: cx + d, y: cy - d))
+            path.line(to: CGPoint(x: cx - d, y: cy + d))
+            path.stroke()
+        case .volDown:
+            drawSpeakerBody(cx: cx - 2.5, cy: cy, color: color)
+            path.move(to: CGPoint(x: cx + 2.2, y: cy))
+            path.line(to: CGPoint(x: cx + 6.0, y: cy))
+            path.stroke()
+        case .volUp:
+            drawSpeakerBody(cx: cx - 3.0, cy: cy, color: color)
+            path.move(to: CGPoint(x: cx + 2.0, y: cy - 2.5))
+            path.curve(to: CGPoint(x: cx + 2.0, y: cy + 2.5), controlPoint1: CGPoint(x: cx + 3.8, y: cy - 1.2), controlPoint2: CGPoint(x: cx + 3.8, y: cy + 1.2))
+            path.move(to: CGPoint(x: cx + 4.3, y: cy - 4.4))
+            path.curve(to: CGPoint(x: cx + 4.3, y: cy + 4.4), controlPoint1: CGPoint(x: cx + 7.0, y: cy - 2.0), controlPoint2: CGPoint(x: cx + 7.0, y: cy + 2.0))
+            path.stroke()
+        case .mute:
+            drawSpeakerBody(cx: cx - 1.8, cy: cy, color: color)
+            path.move(to: CGPoint(x: cx + 2.2, y: cy - 2.2))
+            path.line(to: CGPoint(x: cx + 6.2, y: cy + 2.2))
+            path.move(to: CGPoint(x: cx + 6.2, y: cy - 2.2))
+            path.line(to: CGPoint(x: cx + 2.2, y: cy + 2.2))
+            path.lineWidth = 1.4
+            path.stroke()
+        case .back:
+            // Classic Android triangle Back icon (outline, crisp left-pointing)
+            path.move(to: CGPoint(x: cx + 3.2, y: cy - 4.8))
+            path.line(to: CGPoint(x: cx - 4.0, y: cy))
+            path.line(to: CGPoint(x: cx + 3.2, y: cy + 4.8))
+            path.close()
+            path.stroke()
+        case .home:
+            // Classic Android circle Home icon
+            let ring = NSBezierPath(ovalIn: CGRect(x: cx - 4.8, y: cy - 4.8, width: 9.6, height: 9.6))
+            ring.lineWidth = 1.5
+            ring.stroke()
+        case .recents:
+            // Classic Android rounded-square Recents / Overview icon
+            let sq = NSBezierPath(roundedRect: CGRect(x: cx - 4.5, y: cy - 4.5, width: 9.0, height: 9.0), xRadius: 1.8, yRadius: 1.8)
+            sq.lineWidth = 1.5
+            sq.stroke()
+        default:
+            break
+        }
+    }
+
+    private func drawSpeakerBody(cx: CGFloat, cy: CGFloat, color: NSColor) {
+        let body = NSBezierPath()
+        body.move(to: CGPoint(x: cx - 4.6, y: cy - 2.0))
+        body.line(to: CGPoint(x: cx - 2.4, y: cy - 2.0))
+        body.line(to: CGPoint(x: cx + 0.8, y: cy - 4.6))
+        body.line(to: CGPoint(x: cx + 0.8, y: cy + 4.6))
+        body.line(to: CGPoint(x: cx - 2.4, y: cy + 2.0))
+        body.line(to: CGPoint(x: cx - 4.6, y: cy + 2.0))
+        body.close()
+        body.lineWidth = 1.3
+        body.lineJoinStyle = .round
+        color.setFill()
+        body.fill()
+    }
+
+    private func isIconOnly(_ id: CtrlBtnId) -> Bool {
+        switch id {
+        case .pin, .hide, .volDown, .volUp, .mute, .back, .home, .recents:
+            return true
+        default:
+            return false
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -459,11 +594,11 @@ private final class ControlsContentView: NSView {
                 } else {
                     fg = hov ? .white : CtrlPalette.textMuted
                 }
-                drawCtrlText(b.label, in: b.rect, font: fonts[b.fontIdx], color: fg, alignment: .center)
+                drawCtrlIcon(b.id, in: b.rect, color: fg, filled: b.id == .pin && isDocked)
             case .accent:
                 let bg = pre ? CtrlPalette.accPress : (hov ? CtrlPalette.accHover : CtrlPalette.accBg)
                 drawCtrlBox(b.rect, fill: bg, stroke: CtrlPalette.accBorder)
-                drawCtrlText(b.label, in: b.rect, font: fonts[b.fontIdx], color: .white, alignment: .center)
+                drawCtrlText(b.label, in: b.rect, font: fonts[b.fontIdx], color: CtrlPalette.accFg, alignment: .center)
             case .danger:
                 let bg = pre ? CtrlPalette.dngPress : (hov ? CtrlPalette.dngHover : CtrlPalette.dngBg)
                 drawCtrlBox(b.rect, fill: bg, stroke: CtrlPalette.dngBorder)
@@ -471,7 +606,11 @@ private final class ControlsContentView: NSView {
             case .normal:
                 let bg = pre ? CtrlPalette.btnPress : (hov ? CtrlPalette.btnHover : CtrlPalette.btnBg)
                 drawCtrlBox(b.rect, fill: bg, stroke: CtrlPalette.btnBorder)
-                drawCtrlText(b.label, in: b.rect, font: fonts[b.fontIdx], color: CtrlPalette.textMain, alignment: .center)
+                if isIconOnly(b.id) {
+                    drawCtrlIcon(b.id, in: b.rect, color: hov ? .white : CtrlPalette.textMain, filled: false)
+                } else {
+                    drawCtrlText(b.label, in: b.rect, font: fonts[b.fontIdx], color: CtrlPalette.textMain, alignment: .center)
+                }
             }
         }
     }
