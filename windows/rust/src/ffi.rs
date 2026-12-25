@@ -304,6 +304,142 @@ extern "system" {
     pub fn OpenClipboard(hWndNewOwner: HWND) -> BOOL;
     pub fn CloseClipboard() -> BOOL;
     pub fn GetClipboardData(uFormat: UINT) -> HANDLE;
+    pub fn CreatePopupMenu() -> HANDLE;
+    pub fn AppendMenuW(hMenu: HANDLE, uFlags: UINT, uIDNewItem: usize, lpNewItem: *const u16) -> BOOL;
+    pub fn TrackPopupMenu(hMenu: HANDLE, uFlags: UINT, x: i32, y: i32, nReserved: i32, hWnd: HWND, prcRect: *const RECT) -> BOOL;
+    pub fn DestroyMenu(hMenu: HANDLE) -> BOOL;
+    pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+}
+
+#[repr(C)]
+pub struct NOTIFYICONDATAW {
+    pub cbSize: DWORD,
+    pub hWnd: HWND,
+    pub uID: UINT,
+    pub uFlags: UINT,
+    pub uCallbackMessage: UINT,
+    pub hIcon: HICON,
+    pub szTip: [u16; 128],
+    pub dwState: DWORD,
+    pub dwStateMask: DWORD,
+    pub szInfo: [u16; 256],
+    pub uTimeoutOrVersion: UINT,
+    pub szInfoTitle: [u16; 64],
+    pub dwInfoFlags: DWORD,
+    pub guidItem: [u8; 16],
+    pub hBalloonIcon: HICON,
+}
+
+pub const NIM_ADD: DWORD = 0x0000_0000;
+pub const NIM_DELETE: DWORD = 0x0000_0002;
+pub const NIF_MESSAGE: UINT = 0x0000_0001;
+pub const NIF_ICON: UINT = 0x0000_0002;
+pub const NIF_TIP: UINT = 0x0000_0004;
+pub const NIF_INFO: UINT = 0x0000_0010;
+pub const NIIF_INFO: DWORD = 0x0000_0001;
+
+pub const MF_STRING: UINT = 0x0000_0000;
+pub const MF_CHECKED: UINT = 0x0000_0008;
+pub const MF_SEPARATOR: UINT = 0x0000_0800;
+pub const TPM_RIGHTBUTTON: UINT = 0x0002;
+pub const TPM_RETURNCMD: UINT = 0x0100;
+pub const TPM_NONOTIFY: UINT = 0x0080;
+pub const SW_SHOWNORMAL: i32 = 1;
+
+pub const HKEY_CURRENT_USER: HANDLE = 0x8000_0001_usize as HANDLE;
+pub const KEY_QUERY_VALUE: DWORD = 0x0001;
+pub const KEY_SET_VALUE: DWORD = 0x0002;
+pub const REG_SZ: DWORD = 1;
+
+#[link(name = "shell32")]
+extern "system" {
+    pub fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *mut NOTIFYICONDATAW) -> BOOL;
+    pub fn ShellExecuteW(
+        hwnd: HWND,
+        lpOperation: *const u16,
+        lpFile: *const u16,
+        lpParameters: *const u16,
+        lpDirectory: *const u16,
+        nShowCmd: i32,
+    ) -> HANDLE;
+}
+
+#[link(name = "advapi32")]
+extern "system" {
+    pub fn RegOpenKeyExW(
+        hKey: HANDLE,
+        lpSubKey: *const u16,
+        ulOptions: DWORD,
+        samDesired: DWORD,
+        phkResult: *mut HANDLE,
+    ) -> i32;
+    pub fn RegQueryValueExW(
+        hKey: HANDLE,
+        lpValueName: *const u16,
+        lpReserved: *mut DWORD,
+        lpType: *mut DWORD,
+        lpData: *mut u8,
+        lpcbData: *mut DWORD,
+    ) -> i32;
+    pub fn RegSetValueExW(
+        hKey: HANDLE,
+        lpValueName: *const u16,
+        Reserved: DWORD,
+        dwType: DWORD,
+        lpData: *const u8,
+        cbData: DWORD,
+    ) -> i32;
+    pub fn RegDeleteValueW(hKey: HANDLE, lpValueName: *const u16) -> i32;
+    pub fn RegCloseKey(hKey: HANDLE) -> i32;
+}
+
+pub fn copy_wide_fixed(dst: &mut [u16], s: &str) {
+    for slot in dst.iter_mut() {
+        *slot = 0;
+    }
+    for (i, ch) in s.encode_utf16().take(dst.len().saturating_sub(1)).enumerate() {
+        dst[i] = ch;
+    }
+}
+
+const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_VALUE: &str = "PhoneMirrorAuto";
+
+pub fn is_startup_enabled() -> bool {
+    let subkey = wide(RUN_SUBKEY);
+    let val = wide(RUN_VALUE);
+    unsafe {
+        let mut hkey: HANDLE = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_QUERY_VALUE, &mut hkey) != 0 {
+            return false;
+        }
+        let mut size: DWORD = 0;
+        let ok = RegQueryValueExW(hkey, val.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut size) == 0 && size > 0;
+        RegCloseKey(hkey);
+        ok
+    }
+}
+
+pub fn set_startup_enabled(enable: bool) {
+    let subkey = wide(RUN_SUBKEY);
+    let val = wide(RUN_VALUE);
+    unsafe {
+        let mut hkey: HANDLE = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_SET_VALUE, &mut hkey) != 0 {
+            return;
+        }
+        if enable {
+            if let Ok(exe) = std::env::current_exe() {
+                let cmd = format!("\"{}\"", exe.to_string_lossy());
+                let data = wide(&cmd);
+                let byte_len = (data.len() * 2) as DWORD;
+                let _ = RegSetValueExW(hkey, val.as_ptr(), 0, REG_SZ, data.as_ptr() as *const u8, byte_len);
+            }
+        } else {
+            let _ = RegDeleteValueW(hkey, val.as_ptr());
+        }
+        RegCloseKey(hkey);
+    }
 }
 
 #[link(name = "gdi32")]

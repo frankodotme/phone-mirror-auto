@@ -24,9 +24,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist/phone-mirror-auto-windows-x64 | Out-Null
           Copy-Item windows/rust/target/release/PhoneMirrorAuto.exe dist/phone-mirror-auto-windows-x64/
-          Copy-Item windows/Install-Startup.ps1 dist/phone-mirror-auto-windows-x64/
-          Copy-Item windows/Uninstall-Startup.ps1 dist/phone-mirror-auto-windows-x64/
-          Copy-Item windows/settings.json dist/phone-mirror-auto-windows-x64/
           Copy-Item README.md dist/phone-mirror-auto-windows-x64/
           Compress-Archive -Path dist/phone-mirror-auto-windows-x64 -DestinationPath phone-mirror-auto-windows-x64.zip -Force
       - uses: actions/upload-artifact@v4

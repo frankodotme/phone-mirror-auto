@@ -11,12 +11,39 @@ pub fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+pub fn app_data_dir() -> PathBuf {
+    let dir = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| exe_dir())
+        .join("PhoneMirrorAuto");
+    let _ = fs::create_dir_all(&dir);
+
+    // One-time migration from legacy settings.json next to the exe
+    let new_settings = dir.join("settings.json");
+    if !new_settings.exists() {
+        let old_settings = exe_dir().join("settings.json");
+        if old_settings.exists() {
+            let _ = fs::copy(&old_settings, &new_settings);
+        }
+    }
+    dir
+}
+
 pub fn settings_path() -> PathBuf {
-    exe_dir().join("settings.json")
+    app_data_dir().join("settings.json")
 }
 
 pub fn audio_pid_path() -> PathBuf {
-    exe_dir().join("audio.pid")
+    app_data_dir().join("audio.pid")
+}
+
+pub fn ensure_settings_file_exists() -> bool {
+    let p = settings_path();
+    if p.exists() {
+        return false; // already existed
+    }
+    Settings::default().save();
+    true // first run
 }
 
 #[derive(Clone)]

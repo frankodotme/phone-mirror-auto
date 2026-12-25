@@ -41,13 +41,13 @@
    winget install Genymobile.scrcpy
    ```
    *(Or download from [scrcpy Releases](https://github.com/Genymobile/scrcpy/releases) and select the folder in **Phone Mirror Auto → scrcpy folder**.)*
-2. **Download & extract** `phone-mirror-auto-windows-x64.zip` to a permanent folder.
-3. **Run `Install-Startup.ps1`** in PowerShell to create a Startup shortcut and start `PhoneMirrorAuto.exe` immediately *(run `Uninstall-Startup.ps1` to stop and remove it)*.
-4. **Use it:**
-   - Plug in your Android phone (*USB Debugging* enabled) and press **`Ctrl + Alt + P`** to open the launcher (or restore the docked **Controls bar**).
-   - Click **`+`** next to **Auto-open** to whitelist a device for automatic popup on connect.
+2. **Download & extract** `phone-mirror-auto-windows-x64.zip` and double-click **`PhoneMirrorAuto.exe`** — no scripts or installer needed!
+3. It runs quietly in the **system tray** (near the clock), just like the macOS menu bar icon:
+   - **Left-click** the tray icon (or press **`Ctrl + Alt + P`**) to open the launcher or bring back the docked **Controls bar**.
+   - **Right-click** the tray icon to toggle **Start at Login** (uses standard `HKCU\...\Run` registry entry), **Open settings folder**, or **Exit**.
+   - Click **`+`** next to **Auto-open** to whitelist a device for automatic popup on USB connect.
 
-**Paths:** Settings `settings.json` next to `PhoneMirrorAuto.exe` · Recordings `%USERPROFILE%\Videos\scrcpy\`
+**Paths:** Settings `%APPDATA%\PhoneMirrorAuto\settings.json` *(auto-migrated from legacy `settings.json` next to the exe)* · Recordings `%USERPROFILE%\Videos\scrcpy\`
 
 ## Platform Feature Comparison
 
@@ -58,7 +58,7 @@
 | **Paste text** (clipboard → Android field) | Yes | Yes |
 | Dynamic OS accent color theming | Yes (`controlAccentColor`, live) | Yes (`DwmGetColorizationColor`) |
 | Global hotkey (default `Ctrl+Option+P` / `Ctrl+Alt+P`) | Yes | Yes |
-| Start at login | Menu bar toggle (`launchd`) | `Install-Startup.ps1` |
+| Start at login | Menu bar toggle (`launchd`) | System tray toggle (`HKCU\...\Run`) |
 | Sharp downscaling toggle (`OpenGL` mipmaps) | Menu bar toggle | Default `scrcpy` renderer |
 | **iPhone / iPad USB detection** | Event-driven (`CoreMediaIO`) | Via `usbmuxd` *(if Apple Devices / iTunes is installed)* |
 | **iPhone / iPad live USB video, audio, screenshot & record** | **Yes** (`AVFoundation` / `CoreMediaIO`) | **No*** |
@@ -114,9 +114,6 @@ Output: `windows\rust\target\release\PhoneMirrorAuto.exe`
 │   ├── build.sh
 │   └── Sources/                    # Native Swift/AppKit/Carbon/AVFoundation source
 └── windows/
-    ├── Install-Startup.ps1
-    ├── Uninstall-Startup.ps1
-    ├── settings.json               # Clean default config
     └── rust/                       # Pure Win32 Rust source (zero external crates)
 ```
 

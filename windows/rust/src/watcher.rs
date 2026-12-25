@@ -3,16 +3,24 @@ use crate::adb::{
     is_system_shutting_down, kill_running_audio_only,
 };
 use crate::ffi::{
-    wide, CloseHandle, CreateMutexW, CreateWindowExW, DefWindowProcW, DispatchMessageW,
-    FindWindowExW, GetAsyncKeyState, GetLastError, GetMessageW, GetModuleHandleW, IsIconic, KillTimer, MessageBoxW, OpenMutexW,
-    PostQuitMessage, RegisterClassExW, RegisterHotKey, SetForegroundWindow, SetTimer, ShowWindow,
-    TranslateMessage, UnregisterHotKey, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, MOD_NOREPEAT,
-    MSG, SW_RESTORE, UINT, VK_RMENU, WM_APP, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY,
+    copy_wide_fixed, is_startup_enabled, set_startup_enabled, wide, AppendMenuW, CloseHandle,
+    CreateMutexW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
+    FindWindowExW, GetAsyncKeyState, GetCursorPos, GetLastError, GetMessageW, GetModuleHandleW,
+    IsIconic, KillTimer, LoadIconW, MessageBoxW, OpenMutexW, PostMessageW, PostQuitMessage,
+    RegisterClassExW, RegisterHotKey, SetForegroundWindow, SetTimer, ShellExecuteW,
+    Shell_NotifyIconW, ShowWindow, TrackPopupMenu, TranslateMessage, UnregisterHotKey,
+    ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, MF_CHECKED, MF_SEPARATOR, MF_STRING, MOD_NOREPEAT,
+    MSG, NIIF_INFO, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NOTIFYICONDATAW, POINT, SW_RESTORE, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, UINT, VK_RMENU, WM_APP, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY,
     WM_QUERYENDSESSION, WM_TIMER, WNDCLASSEXW, WPARAM, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use crate::ios;
 use crate::launcher::{spawn_controls, spawn_popup};
-use crate::settings::{parse_hotkey, read_allowed_devices_raw, read_hotkey_raw, settings_path, DEFAULT_HOTKEY};
+use crate::settings::{
+    app_data_dir, ensure_settings_file_exists, parse_hotkey, read_allowed_devices_raw,
+    read_hotkey_raw, settings_path, DEFAULT_HOTKEY,
+};
 use std::collections::HashSet;
 use std::fs;
 use std::time::SystemTime;
@@ -20,7 +28,19 @@ use std::time::SystemTime;
 const HOTKEY_ID: i32 = 1;
 const TIMER_POLL: usize = 1;
 const POLL_MS: u32 = 2000;
+const TRAY_ICON_ID: u32 = 1;
 pub const WM_HOTKEY_PAUSE: UINT = WM_APP + 1;
+const WM_TRAY_ICON: UINT = WM_APP + 2;
+const WM_OPEN_LAUNCHER: UINT = WM_APP + 3;
+
+const IDM_OPEN: usize = 1001;
+const IDM_STARTUP: usize = 1002;
+const IDM_SETTINGS_DIR: usize = 1003;
+const IDM_EXIT: usize = 1004;
+
+const TRAY_WM_LBUTTONUP: isize = 0x0202;
+const TRAY_WM_RBUTTONUP: isize = 0x0205;
+const TRAY_WM_CONTEXTMENU: isize = 0x007B;
 
 struct WatcherState {
     hwnd: HWND,
@@ -180,6 +200,104 @@ fn on_poll(st: &mut WatcherState) {
     }
 }
 
+fn add_tray_icon(hwnd: HWND, hinst: crate::ffi::HINSTANCE, show_welcome: bool, hotkey: &str) {
+    unsafe {
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = hwnd;
+        nid.uID = TRAY_ICON_ID;
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAY_ICON;
+        nid.hIcon = LoadIconW(hinst, 1usize as *const u16);
+        copy_wide_fixed(&mut nid.szTip, "Phone Mirror Auto");
+        if show_welcome {
+            nid.uFlags |= NIF_INFO;
+            nid.dwInfoFlags = NIIF_INFO;
+            copy_wide_fixed(&mut nid.szInfoTitle, "Phone Mirror Auto is running");
+            let info = format!(
+                "Running in the system tray. Press {} or click the tray icon anytime. Right-click to enable Start at Login.",
+                hotkey
+            );
+            copy_wide_fixed(&mut nid.szInfo, &info);
+        }
+        Shell_NotifyIconW(NIM_ADD, &mut nid);
+    }
+}
+
+fn remove_tray_icon(hwnd: HWND) {
+    unsafe {
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = hwnd;
+        nid.uID = TRAY_ICON_ID;
+        Shell_NotifyIconW(NIM_DELETE, &mut nid);
+    }
+}
+
+fn show_tray_menu(hwnd: HWND) {
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+        let hk = read_hotkey_raw();
+        let open_txt = wide(&format!("Open Phone Mirror Auto ({})", hk));
+        let startup_txt = wide("Start at Login");
+        let dir_txt = wide("Open settings folder");
+        let exit_txt = wide("Exit");
+
+        let startup_flags = if is_startup_enabled() {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        };
+
+        AppendMenuW(menu, MF_STRING, IDM_OPEN, open_txt.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(menu, startup_flags, IDM_STARTUP, startup_txt.as_ptr());
+        AppendMenuW(menu, MF_STRING, IDM_SETTINGS_DIR, dir_txt.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(menu, MF_STRING, IDM_EXIT, exit_txt.as_ptr());
+
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            std::ptr::null(),
+        ) as usize;
+        DestroyMenu(menu);
+
+        match cmd {
+            IDM_OPEN => on_hotkey(),
+            IDM_STARTUP => set_startup_enabled(!is_startup_enabled()),
+            IDM_SETTINGS_DIR => {
+                let dir = app_data_dir();
+                let op = wide("open");
+                let path = wide(&dir.to_string_lossy());
+                ShellExecuteW(
+                    std::ptr::null_mut(),
+                    op.as_ptr(),
+                    path.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    SW_SHOWNORMAL,
+                );
+            }
+            IDM_EXIT => {
+                remove_tray_icon(hwnd);
+                PostQuitMessage(0);
+            }
+            _ => {}
+        }
+    }
+}
+
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_HOTKEY_PAUSE => {
@@ -217,6 +335,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
             }
             0
         }
+        WM_TRAY_ICON => {
+            if lparam == TRAY_WM_LBUTTONUP {
+                on_hotkey();
+            } else if lparam == TRAY_WM_RBUTTONUP || lparam == TRAY_WM_CONTEXTMENU {
+                show_tray_menu(hwnd);
+            }
+            0
+        }
+        WM_OPEN_LAUNCHER => {
+            on_hotkey();
+            0
+        }
         WM_QUERYENDSESSION => {
             // Stop polling immediately so we never spawn adb.exe during Windows shutdown
             if let Some(ref mut st) = STATE {
@@ -244,6 +374,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
             0
         }
         WM_DESTROY => {
+            remove_tray_icon(hwnd);
             KillTimer(hwnd, TIMER_POLL);
             if let Some(ref mut st) = STATE {
                 if st.hotkey_ok {
@@ -266,8 +397,16 @@ pub fn run() {
             if !mutex.is_null() {
                 CloseHandle(mutex);
             }
+            // If user double-clicks the exe while it's already running in the tray, open the launcher
+            let cls = wide("ScrcpyRsWatcherClass");
+            let existing = FindWindowExW(std::ptr::null_mut(), std::ptr::null_mut(), cls.as_ptr(), std::ptr::null());
+            if !existing.is_null() {
+                PostMessageW(existing, WM_OPEN_LAUNCHER, 0, 0);
+            }
             return;
         }
+
+        let first_run = ensure_settings_file_exists();
 
         let hinst = GetModuleHandleW(std::ptr::null());
         let cls_name = wide("ScrcpyRsWatcherClass");
@@ -319,8 +458,10 @@ pub fn run() {
             settings_mtime: None,
         };
         reload_hotkey_if_changed(&mut st, true);
+        let active_hk = st.active_hotkey.clone();
         STATE = Some(st);
 
+        add_tray_icon(hwnd, hinst, first_run, &active_hk);
         SetTimer(hwnd, TIMER_POLL, POLL_MS, std::ptr::null_mut());
 
         let mut msg: MSG = std::mem::zeroed();
