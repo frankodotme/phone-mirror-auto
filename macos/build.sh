@@ -3,8 +3,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$SCRIPT_DIR/build/scrcpyAUTO.app"
-SCRCPY_SRC="${1:-}"
 
+rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 echo "Compiling scrcpyAUTO (arm64)..."
@@ -22,22 +22,8 @@ swiftc -O \
 
 cp "$SCRIPT_DIR/Info.plist" "$APP_DIR/Contents/Info.plist"
 
-if [[ -n "$SCRCPY_SRC" && -d "$SCRCPY_SRC" ]]; then
-  echo "Bundling scrcpy from $SCRCPY_SRC..."
-  rm -rf "$APP_DIR/Contents/Resources/scrcpy"
-  cp -R "$SCRCPY_SRC" "$APP_DIR/Contents/Resources/scrcpy"
-  if [[ -f "$SCRCPY_SRC/scrcpy.png" ]]; then
-    ICONSET="$SCRIPT_DIR/build/AppIcon.iconset"
-    rm -rf "$ICONSET"
-    mkdir -p "$ICONSET"
-    for sz in 16 32 128 256 512; do
-      sips -z "$sz" "$sz" "$SCRCPY_SRC/scrcpy.png" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
-      sz2=$((sz * 2))
-      sips -z "$sz2" "$sz2" "$SCRCPY_SRC/scrcpy.png" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
-    done
-    iconutil -c icns "$ICONSET" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
-    rm -rf "$ICONSET"
-  fi
+if [[ -f "$SCRIPT_DIR/AppIcon.icns" ]]; then
+  cp "$SCRIPT_DIR/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 fi
 
 codesign --force --deep --sign - "$APP_DIR"

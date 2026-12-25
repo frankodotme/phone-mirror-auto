@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 enum LaunchMode {
@@ -67,6 +68,19 @@ enum Launcher {
         let scrcpyURL = Adb.scrcpyURL
 
         guard FileManager.default.isExecutableFile(atPath: scrcpyURL.path) else {
+            DispatchQueue.main.async {
+                let alert = NSAlert()
+                alert.messageText = "scrcpy not found"
+                alert.informativeText = "Phone Mirror Auto doesn't bundle scrcpy so you can choose and update your own version.\n\nInstall it via Homebrew (brew install scrcpy), or download it from GitHub and select the folder in Phone Link → scrcpy folder."
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "Open scrcpy Releases")
+                alert.addButton(withTitle: "OK")
+                NSApp.activate(ignoringOtherApps: true)
+                if alert.runModal() == .alertFirstButtonReturn,
+                   let url = URL(string: "https://github.com/Genymobile/scrcpy/releases/latest") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
             return
         }
 

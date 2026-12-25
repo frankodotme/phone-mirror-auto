@@ -37,15 +37,10 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Download scrcpy for macOS arm64
-        run: |
-          SCRCPY_URL="https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-macos-aarch64-v5.2.tar.gz"
-          curl -fsSL "$SCRCPY_URL" -o scrcpy.tar.gz
-          tar -xzf scrcpy.tar.gz
       - name: Build macOS app bundle
         run: |
           chmod +x macos/build.sh
-          ./macos/build.sh scrcpy-macos-aarch64-v5.2
+          ./macos/build.sh
           mkdir -p dist/phone-mirror-auto-macos-arm64
           cp -R macos/build/scrcpyAUTO.app dist/phone-mirror-auto-macos-arm64/
           cp README.md dist/phone-mirror-auto-macos-arm64/

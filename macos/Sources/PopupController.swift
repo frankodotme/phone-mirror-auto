@@ -768,7 +768,8 @@ private final class PopupContentView: NSView {
                 drawRoundedBox(item.rect, radius: 5, fill: bg, stroke: Palette.inputBorder)
                 let display: String
                 if settings.ScrcpyDir.isEmpty {
-                    display = "Auto (Bundled)"
+                    let found = FileManager.default.isExecutableFile(atPath: resolveScrcpyDir().appendingPathComponent("scrcpy").path)
+                    display = found ? "Auto" : "Auto (not found)"
                 } else {
                     let url = URL(fileURLWithPath: settings.ScrcpyDir)
                     let name = url.lastPathComponent

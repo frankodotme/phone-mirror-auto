@@ -21,27 +21,34 @@ Lightweight native auto-popup watcher and floating controls bar for **scrcpy** o
 
 ## Downloads & Installation
 
+Neither package bundles `scrcpy` — you install and update whichever version of [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy/releases) you prefer independently. (Android mirroring uses your installed `scrcpy`; iPhone USB mode on macOS needs no external tools at all.)
+
 Grab the latest builds from the **Releases** page:
-- `phone-mirror-auto-macos-arm64.zip` — native Apple Silicon app with `scrcpy 5.2` + `adb` bundled inside
-- `phone-mirror-auto-windows-x64.zip` — pure Win32 Rust watcher (`scrcpy-rs.exe`, zero external crates) + startup scripts
+- `phone-mirror-auto-macos-arm64.zip` — native Apple Silicon app (~250 KB)
+- `phone-mirror-auto-windows-x64.zip` — pure Win32 Rust watcher (`scrcpy-rs.exe`, ~170 KB, zero external crates) + startup scripts
 
 ### macOS (Apple Silicon, macOS 13+)
-1. Extract `phone-mirror-auto-macos-arm64.zip` and move **`scrcpyAUTO.app`** to `/Applications` (or `~/Applications`).
-2. Because the app is ad-hoc signed (not notarized with a paid Apple Developer account), clear the quarantine attribute before first launch:
+1. For Android mirroring, install `scrcpy` (automatically detected in Homebrew, `~/Applications/scrcpy`, or `/Applications/scrcpy`):
+   ```bash
+   brew install scrcpy
+   ```
+   *(Or download from [scrcpy Releases](https://github.com/Genymobile/scrcpy/releases) and select the folder in **Phone Link → scrcpy folder**.)*
+2. Extract `phone-mirror-auto-macos-arm64.zip` and move **`scrcpyAUTO.app`** to `/Applications` (or `~/Applications`).
+3. Because the app is ad-hoc signed (not notarized with a paid Apple Developer account), clear the quarantine attribute before first launch:
    ```bash
    xattr -cr /Applications/scrcpyAUTO.app
    ```
-3. Launch **`scrcpyAUTO.app`** — a phone icon appears in the menu bar.
-4. Optional permissions:
+4. Launch **`scrcpyAUTO.app`** — a phone icon appears in the menu bar.
+5. Optional permissions:
    - **Accessibility** (*System Settings → Privacy & Security → Accessibility*): required for the Android *Controls bar* buttons that send shortcuts to `scrcpy` (**Screen off**, **Screen on**, **Full**, **1:1**).
    - **Camera & Microphone**: prompted automatically when opening a USB-connected iPhone/iPad (required by macOS for USB video/audio capture).
-5. Enable **Start at Login** from the menu bar phone icon.
+6. Enable **Start at Login** from the menu bar phone icon.
 
 Settings are stored at: `~/Library/Application Support/scrcpyAUTO/settings.json`  
 Recordings are saved to: `~/Movies/scrcpy/`
 
 ### Windows (x64)
-1. Install [scrcpy](https://github.com/Genymobile/scrcpy/releases) for Windows (or place `scrcpy.exe` + `adb.exe` next to `scrcpy-rs.exe`, or select the folder in **Phone Link → scrcpy folder**).
+1. Install [scrcpy](https://github.com/Genymobile/scrcpy/releases) for Windows (e.g. `winget install Genymobile.scrcpy`, or extract it anywhere and choose the folder in **Phone Link → scrcpy folder**).
 2. Extract `phone-mirror-auto-windows-x64.zip` to a permanent folder.
 3. Run `Install-Startup.ps1` in PowerShell to add a Startup shortcut and start `scrcpy-rs.exe` immediately (run `Uninstall-Startup.ps1` to remove it).
 
@@ -84,7 +91,7 @@ Recordings are saved to: `%USERPROFILE%\Videos\scrcpy\`
 Requires Xcode Command Line Tools (`swiftc`):
 ```bash
 chmod +x macos/build.sh
-./macos/build.sh /path/to/scrcpy-macos-aarch64-v5.2
+./macos/build.sh
 ```
 Output: `macos/build/scrcpyAUTO.app`
 
