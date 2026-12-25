@@ -18,6 +18,11 @@ struct IPhoneDevice: Equatable {
 
 enum IPhoneManager {
     private static var didEnableScreenCapture = false
+    private static var cachedDevices: [IPhoneDevice] = []
+    private static var observersInstalled = false
+    private static var cacheDirty = true
+    private static let cacheLock = NSLock()
+    static var onDevicesChanged: (([IPhoneDevice]) -> Void)?
 
     static let mirroringAppURL = URL(fileURLWithPath: "/System/Applications/iPhone Mirroring.app")
 
@@ -32,6 +37,22 @@ enum IPhoneManager {
         var allow: UInt32 = 1
         let size = UInt32(MemoryLayout<UInt32>.size)
         _ = CMIOObjectSetPropertyData(CMIOObjectID(kCMIOObjectSystemObject), &prop, 0, nil, size, &allow)
+        installDeviceObservers()
+    }
+
+    private static func installDeviceObservers() {
+        guard !observersInstalled else { return }
+        observersInstalled = true
+        let nc = NotificationCenter.default
+        for name in [NSNotification.Name.AVCaptureDeviceWasConnected, NSNotification.Name.AVCaptureDeviceWasDisconnected] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { _ in
+                cacheLock.lock()
+                cacheDirty = true
+                cacheLock.unlock()
+                let updated = connectedDevices(forceRefresh: true)
+                onDevicesChanged?(updated)
+            }
+        }
     }
 
     private static func externalDeviceTypes() -> [AVCaptureDevice.DeviceType] {
@@ -58,8 +79,16 @@ enum IPhoneManager {
         return false
     }
 
-    static func connectedDevices() -> [IPhoneDevice] {
+    static func connectedDevices(forceRefresh: Bool = false) -> [IPhoneDevice] {
         enableScreenCaptureDevices()
+        cacheLock.lock()
+        let shouldScan = forceRefresh || cacheDirty
+        let currentCache = cachedDevices
+        cacheLock.unlock()
+        if !shouldScan {
+            return currentCache
+        }
+
         var found: [IPhoneDevice] = []
         var seenIDs = Set<String>()
         let types = externalDeviceTypes()
@@ -78,7 +107,16 @@ enum IPhoneManager {
             found.append(IPhoneDevice(uniqueID: dev.uniqueID, name: dev.localizedName, isMuxed: false))
         }
 
+        cacheLock.lock()
+        cachedDevices = found
+        cacheDirty = false
+        cacheLock.unlock()
         return found
+    }
+
+    static func screenshotFilePath() -> URL {
+        let secs = Int(Date().timeIntervalSince1970)
+        return AppPaths.recordsDir.appendingPathComponent("iphone_\(secs).png")
     }
 
     static func findCaptureDevice(uniqueID: String) -> AVCaptureDevice? {

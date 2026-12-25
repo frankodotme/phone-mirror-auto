@@ -121,7 +121,7 @@ final class ControlsController: NSObject {
     private var panel: NSPanel?
     private var view: ControlsContentView?
     private var trackTimer: Timer?
-    private var exitTimer: Timer?
+    private var currentInterval: TimeInterval = 0
 
     private var targetPid: pid_t = 0
     private var serial: String = ""
@@ -194,11 +194,15 @@ final class ControlsController: NSObject {
         p.alphaValue = 1
         p.orderFrontRegardless()
 
-        trackTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+        scheduleTrackTimer(interval: 0.25)
+    }
+
+    private func scheduleTrackTimer(interval: TimeInterval) {
+        if currentInterval == interval && trackTimer != nil { return }
+        trackTimer?.invalidate()
+        currentInterval = interval
+        trackTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             self?.updateDockedPosition(forceSnap: false)
-        }
-        exitTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
-            self?.checkTargetAlive()
         }
     }
 
@@ -210,13 +214,13 @@ final class ControlsController: NSObject {
         p.alphaValue = 1
         p.level = .floating
         p.orderFrontRegardless()
+        scheduleTrackTimer(interval: 0.1)
     }
 
     func close() {
         trackTimer?.invalidate()
         trackTimer = nil
-        exitTimer?.invalidate()
-        exitTimer = nil
+        currentInterval = 0
         panel?.close()
         panel = nil
         view = nil
@@ -227,44 +231,44 @@ final class ControlsController: NSObject {
         NSScreen.screens.first?.frame.height ?? 1080
     }
 
-    private func checkTargetAlive() {
-        guard let _ = panel else { return }
-        if targetPid > 0 && Adb.isPidAlive(targetPid), Adb.findWindow(forPid: targetPid) != nil {
-            everHadWindow = true
-            missingTicks = 0
-            return
-        }
-        if let active = Adb.findActiveVideoScrcpy(), targetPid == 0 {
-            targetPid = active.pid
-            everHadWindow = true
-            missingTicks = 0
-            return
-        }
-        missingTicks += 1
-        let limit = everHadWindow ? 2 : 12
-        if missingTicks >= limit {
-            close()
-        }
-    }
-
     private func updateDockedPosition(forceSnap: Bool) {
         guard let panel = panel else { return }
         guard let win = Adb.findWindow(forPid: targetPid) else {
+            if targetPid > 0 && !Adb.isPidAlive(targetPid) {
+                close()
+                return
+            }
+            if targetPid == 0, let active = Adb.findActiveVideoScrcpy() {
+                targetPid = active.pid
+                everHadWindow = true
+                missingTicks = 0
+                return
+            }
+            missingTicks += 1
+            let limit = everHadWindow ? 3 : 20
+            if missingTicks >= limit {
+                close()
+            }
             return
         }
         everHadWindow = true
+        missingTicks = 0
+
+        let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let isFocused = (frontPid == targetPid || frontPid == ProcessInfo.processInfo.processIdentifier)
 
         if !win.isOnscreen && !forceSnap {
-            let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            if frontPid != targetPid && frontPid != ProcessInfo.processInfo.processIdentifier {
+            if !isFocused {
                 panel.alphaValue = 0
                 isMoving = false
+                scheduleTrackTimer(interval: 0.5)
                 return
             }
         }
 
         if !isDocked {
             panel.alphaValue = 1
+            scheduleTrackTimer(interval: isFocused ? 0.35 : 0.5)
             return
         }
 
@@ -279,10 +283,12 @@ final class ControlsController: NSObject {
                 lastMove = now
                 isMoving = true
                 panel.alphaValue = 0
+                scheduleTrackTimer(interval: 0.04)
                 return
             } else if isMoving {
                 if NSEvent.pressedMouseButtons & 1 != 0 {
                     lastMove = now
+                    scheduleTrackTimer(interval: 0.04)
                     return
                 }
                 if now.timeIntervalSince(lastMove) < 0.06 {
@@ -295,6 +301,9 @@ final class ControlsController: NSObject {
             hasBounds = true
             isMoving = false
         }
+
+        // Relax polling when stationary so idle CPU stays near 0%
+        scheduleTrackTimer(interval: isFocused ? 0.3 : 0.5)
 
         let gap: CGFloat = 6
         let primaryH = primaryScreenHeight()
@@ -320,8 +329,6 @@ final class ControlsController: NSObject {
         }
         panel.alphaValue = 1
 
-        let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let isFocused = (frontPid == targetPid || frontPid == ProcessInfo.processInfo.processIdentifier)
         let desiredLevel: NSWindow.Level = isFocused ? .floating : .normal
         if panel.level != desiredLevel {
             panel.level = desiredLevel

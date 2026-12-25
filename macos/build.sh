@@ -16,6 +16,7 @@ swiftc -O \
   -framework AVFoundation \
   -framework CoreMediaIO \
   -framework CoreMedia \
+  -framework CoreImage \
   "$SCRIPT_DIR/Sources/"*.swift \
   -o "$APP_DIR/Contents/MacOS/scrcpyAUTO"
 

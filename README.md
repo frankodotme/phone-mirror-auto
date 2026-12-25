@@ -15,7 +15,7 @@ Lightweight native auto-popup watcher and floating controls bar for **scrcpy** o
   - Press the global hotkey again to bring back or focus the controls bar if closed.
 - **Unified iPhone / iPad USB Support (macOS):**
   - Uses native Apple `AVFoundation` + `CoreMediaIO` screen-capture streams (same low-latency USB feed as QuickTime Player) inside the exact same **Phone Link** window.
-  - Supports **Video + Audio**, **Video only**, **Audio only**, native full-resolution format selection, Retina `2x` HiDPI rendering, mute/volume slider, **Always on top**, **Fullscreen**, and recording to `~/Movies/scrcpy/`.
+  - Supports **Video + Audio**, **Video only**, **Audio only**, native full-resolution + 60 fps format selection, Retina `2x` trilinear HiDPI rendering, live resolution/FPS readout in the title bar, **Shot** (native-resolution PNG screenshot saved to `~/Movies/scrcpy/` and copied to clipboard), **1:1 / auto-fit aspect**, **90° preview rotate**, mute/volume slider, **Always on top**, **Fullscreen**, and recording with a live timer (`● 00:12`).
   - If multiple devices (e.g. Android + iPhone) are connected at once, click the device name in the header (`⇄`) to switch between them.
   - *Platform limitation:* iOS blocks third-party USB touch control and keeping the device screen off. Apple's built-in **iPhone Mirroring** app is also restricted by Apple in the EU for EU Apple Accounts.
 

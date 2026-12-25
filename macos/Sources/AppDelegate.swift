@@ -26,6 +26,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         IPhoneManager.enableScreenCaptureDevices()
+        IPhoneManager.onDevicesChanged = { [weak self] currentList in
+            guard let self = self, !Adb.isShuttingDown else { return }
+            let currentIDs = Set(currentList.map(\.uniqueID))
+            let allowedIPhones = AppSettings.load().AllowedIPhones
+            self.seenIPhones.formIntersection(currentIDs)
+            for ip in currentList where !self.seenIPhones.contains(ip.uniqueID) {
+                self.seenIPhones.insert(ip.uniqueID)
+                if allowedIPhones.contains(ip.uniqueID) && !self.popup.isOpen {
+                    self.openPopup(kind: .iphone(ip))
+                }
+            }
+        }
 
         controls.onSwitchMode = { [weak self] serial in
             self?.openPopup(kind: .android, serial: serial)
@@ -295,13 +307,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Adb.isShuttingDown { return }
         HotkeyManager.shared.reloadIfChanged(force: false)
 
+        // iPhone discovery is event-driven via AVCaptureDevice notifications (zero idle polling)
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let currentAndroid = Set(Adb.getAuthorizedDevices())
-            let currentIPhoneList = IPhoneManager.connectedDevices()
-            let currentIPhones = Set(currentIPhoneList.map(\.uniqueID))
-            let settings = AppSettings.load()
-            let allowedAndroid = settings.AllowedDevices
-            let allowedIPhones = settings.AllowedIPhones
+            let allowedAndroid = AppSettings.load().AllowedDevices
 
             DispatchQueue.main.async {
                 guard let self = self, !Adb.isShuttingDown else { return }
@@ -311,14 +320,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.seenAndroid.insert(dev)
                     if allowedAndroid.contains(dev) && !self.popup.isOpen {
                         self.openPopup(kind: .android, serial: dev)
-                    }
-                }
-
-                self.seenIPhones.formIntersection(currentIPhones)
-                for ip in currentIPhoneList where !self.seenIPhones.contains(ip.uniqueID) {
-                    self.seenIPhones.insert(ip.uniqueID)
-                    if allowedIPhones.contains(ip.uniqueID) && !self.popup.isOpen {
-                        self.openPopup(kind: .iphone(ip))
                     }
                 }
             }

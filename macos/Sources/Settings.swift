@@ -134,11 +134,31 @@ struct AppSettings: Codable {
         try c.encode(ScrcpyDir, forKey: .ScrcpyDir)
     }
 
+    private static var cachedSettings: AppSettings?
+    private static var cachedMtime: Date?
+    private static let cacheLock = NSLock()
+
     static func load() -> AppSettings {
-        guard let data = try? Data(contentsOf: AppPaths.settingsURL),
-              let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) else {
-            return AppSettings()
+        let mtime = settingsModTime()
+        cacheLock.lock()
+        if let cached = cachedSettings, mtime == cachedMtime {
+            cacheLock.unlock()
+            return cached
         }
+        cacheLock.unlock()
+
+        let decoded: AppSettings
+        if let data = try? Data(contentsOf: AppPaths.settingsURL),
+           let parsed = try? JSONDecoder().decode(AppSettings.self, from: data) {
+            decoded = parsed
+        } else {
+            decoded = AppSettings()
+        }
+
+        cacheLock.lock()
+        cachedSettings = decoded
+        cachedMtime = mtime
+        cacheLock.unlock()
         return decoded
     }
 
@@ -147,6 +167,10 @@ struct AppSettings: Codable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(self) {
             try? data.write(to: AppPaths.settingsURL, options: .atomic)
+            Self.cacheLock.lock()
+            Self.cachedSettings = self
+            Self.cachedMtime = settingsModTime()
+            Self.cacheLock.unlock()
         }
     }
 
