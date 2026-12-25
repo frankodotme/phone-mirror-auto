@@ -1,4 +1,8 @@
-# Phone Mirror Auto (`scrcpyAUTO`)
+<p align="center">
+  <img src="assets/icon.png" width="128" alt="Phone Mirror Auto icon" />
+</p>
+
+<h1 align="center">Phone Mirror Auto (<code>scrcpyAUTO</code>)</h1>
 
 Lightweight native auto-popup watcher and floating controls bar for **scrcpy** on **Windows (x64)** and **macOS (Apple Silicon)** — plus unified **iPhone / iPad USB** live view, audio, and recording on macOS.
 
