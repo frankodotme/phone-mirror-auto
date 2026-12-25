@@ -2,6 +2,9 @@
 
 Lightweight native auto-popup watcher and floating controls bar for **scrcpy** on **Windows (x64)** and **macOS (Apple Silicon)** — plus unified **iPhone / iPad USB** live view, audio, and recording on macOS.
 
+> [!IMPORTANT]
+> **Neither the Windows nor macOS release bundles `scrcpy`.** You install and update your own copy of [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy/releases) (e.g. `brew install scrcpy` on macOS, `winget install Genymobile.scrcpy` on Windows) so you stay in control of which version you run. *(iPhone USB mode on macOS requires no external tools.)*
+
 ## Features
 
 - **Instant Auto-Popup (`Phone Link`):**
@@ -24,7 +27,7 @@ Lightweight native auto-popup watcher and floating controls bar for **scrcpy** o
 Neither package bundles `scrcpy` — you install and update whichever version of [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy/releases) you prefer independently. (Android mirroring uses your installed `scrcpy`; iPhone USB mode on macOS needs no external tools at all.)
 
 Grab the latest builds from the **Releases** page:
-- `phone-mirror-auto-macos-arm64.zip` — native Apple Silicon app (~250 KB)
+- `phone-mirror-auto-macos-arm64.zip` — native Apple Silicon app (~320 KB)
 - `phone-mirror-auto-windows-x64.zip` — pure Win32 Rust watcher (`scrcpy-rs.exe`, ~170 KB, zero external crates) + startup scripts
 
 ### macOS (Apple Silicon, macOS 13+)
